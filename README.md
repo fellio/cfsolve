@@ -45,6 +45,8 @@ curl -fsSL "https://github.com/proofofbots/cloudflare-challenge-solver/releases/
 ./cloudflare-challenge-solver/cf-solve https://uam.proofofbot.de/
 ```
 
+</details>
+
 <details>
 <summary>Windows (powershell)</summary>
 
@@ -57,6 +59,7 @@ Expand-Archive solver.zip -DestinationPath .
 </details>
 
 ### Build from source
+
 <details>
 <summary>Clone, build with cargo</summary>
 
