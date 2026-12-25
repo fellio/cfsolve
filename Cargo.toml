@@ -1,0 +1,47 @@
+[package]
+name = "cloudflare-challenge-solver"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+name = "research_cf"
+path = "src/lib.rs"
+
+[[bin]]
+name = "cf-solve"
+path = "src/bin/cf-solve.rs"
+
+[[bin]]
+name = "cf-request"
+path = "src/bin/cf-request.rs"
+
+[[bin]]
+name = "cf-sites"
+path = "src/bin/cf-sites.rs"
+
+[dependencies]
+brotli = "8"
+flate2 = "1"
+getrandom = "0.4"
+html5ever = "0.40.1"
+libwebp-sys = "0.14"
+miniz_oxide = "0.8"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = { version = "1.0.154", features = ["float_roundtrip"] }
+sha2 = "0.10"
+tokio = { version = "1", default-features = false, features = ["rt", "rt-multi-thread", "net", "time", "sync", "macros"] }
+turbojpeg = { version = "1", default-features = false, features = ["cmake"] }
+url = "2"
+v8 = "152.2.0"
+wreq = { version = "6.0.0-rc.31", features = ["socks"] }
+wreq-util = "3.0.0-rc.14"
+zstd = "0.13"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "unwind"
+strip = "symbols"
+debug = false
+incremental = false

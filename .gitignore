@@ -1,0 +1,8 @@
+/target
+.DS_Store
+.env
+.env.*
+*.orig
+*.rej
+.vscode/
+.idea/
