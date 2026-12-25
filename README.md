@@ -1,48 +1,52 @@
-<h1 align="center">cloudflare challenge solver</h1>
-
 <p align="center">
-  <a href="https://discord.gg/PQQUNm7CJa">Discord</a> · <a href="https://proofofbot.de/">Free hosted API</a>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="images/logo-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="images/logo.svg" />
+    <img src="images/logo.svg" alt="Cloudflare Challenge Solver" width="468" />
+  </picture>
 </p>
 
-Solves Cloudflare's Managed Challenge and Turnstile without a browser. Cloudflare's own scripts run in V8 against a synthetic Chrome-on-macOS fingerprint, and every solve gets a slightly different one.
+<p align="center">
+  <a href="https://github.com/proofofbots/cloudflare-challenge-solver/releases/latest"><img src="https://img.shields.io/github/v/release/proofofbots/cloudflare-challenge-solver?label=release" alt="Latest release" /></a>
+  <a href="https://github.com/proofofbots/cloudflare-challenge-solver/commits/main"><img src="https://img.shields.io/github/last-commit/proofofbots/cloudflare-challenge-solver?label=last%20update" alt="Last update" /></a>
+  <a href="https://github.com/proofofbots/cloudflare-challenge-solver/stargazers"><img src="https://img.shields.io/github/stars/proofofbots/cloudflare-challenge-solver" alt="Stars" /></a>
+  <a href="https://discord.gg/PQQUNm7CJa"><img src="https://img.shields.io/badge/Discord-join-5865F2?logo=discord&logoColor=white" alt="Discord" /></a>
+  <a href="https://proofofbot.de/"><img src="https://img.shields.io/badge/free_API-proofofbot.de-22c55e" alt="Free hosted API" /></a>
+</p>
 
-![solving a challenge](images/uam.png)
+<p align="center">
+  Solves Cloudflare's Managed Challenge and Turnstile without a browser.
+</p>
 
-## Concurrency
+<p align="center">
+  <a href="#install">Install</a> •
+  <a href="#usage">Usage</a> •
+  <a href="#turnstile">Turnstile</a> •
+  <a href="#library">Library</a> •
+  <a href="#concurrency">Concurrency</a>
+</p>
 
-Each solve has its own thread, V8 isolate, cookie jar, seed, identity and exit. Only the network runtime is shared, so one process runs many solves at once.
+## Highlights
 
-```rust
-use research_cf::Options;
+- Solves using a fast and lightweight V8 sandbox.
+- Managed Challenge and Turnstile, including widgets are solved.
+- About 1.7 s per solve, built-in high-concurrency support.
+- A slightly different fingerprint is used for every solve.
 
-let jobs: Vec<_> = (0..200).map(|index| Options::new(url).with_seed(index).with_synthetic_identity()).collect();
-let results = research_cf::solve_many(jobs, 20);
-```
-
-`solve_many` keeps at most 20 solves in flight and returns results in job order. `solve` is safe to call from your own threads too.
-
-![leaderboard](images/leaderboard.png)
-![speed](images/speed.png)
-
-Measured on an Apple M3 (8 cores), 5 solves in a row:
-
-| | passed without PoW | escalated to checkbox |
-|---|---|---|
-| CPU per solve | 1.5 s | 2.0 s |
-| wall time per solve (p50) | 1.7 s | 2.6 s |
-
-## Installation
+## Install
 
 ### Prebuilt binaries
 
-Linux (x86_64, aarch64) and macOS (Apple Silicon), latest release:
+<details>
+<summary>Linux & MacOS</summary>
 
 ```sh
 curl -fsSL "https://github.com/proofofbots/cloudflare-challenge-solver/releases/latest/download/cloudflare-challenge-solver-$(uname -s)-$(uname -m).tar.gz" | tar xz
 ./cloudflare-challenge-solver/cf-solve https://uam.proofofbot.de/
 ```
 
-Windows (x86_64), in PowerShell:
+<details>
+<summary>Windows (powershell)</summary>
 
 ```powershell
 Invoke-WebRequest https://github.com/proofofbots/cloudflare-challenge-solver/releases/latest/download/cloudflare-challenge-solver-Windows-x86_64.zip -OutFile solver.zip
@@ -50,11 +54,13 @@ Expand-Archive solver.zip -DestinationPath .
 .\cloudflare-challenge-solver\cf-solve.exe https://uam.proofofbot.de/
 ```
 
-The Linux builds need glibc 2.35 or newer (Ubuntu 22.04, Debian 12). Intel Macs have to build from source.
+</details>
 
-### From source
+### Build from source
+<details>
+<summary>Clone, build with cargo</summary>
 
-You need a current stable Rust (the crate uses edition 2024) and CMake.
+You need a current stable Rust and CMake. On Windows, use the MSVC toolchain.
 
 ```sh
 git clone https://github.com/proofofbots/cloudflare-challenge-solver
@@ -62,16 +68,16 @@ cd cloudflare-challenge-solver
 cargo build --release
 ```
 
-On Windows, use the MSVC toolchain (`x86_64-pc-windows-msvc`) with the Visual Studio Build Tools. V8 has no prebuilt library for the GNU toolchain.
+The binaries land in `target/release/`.
 
-The examples below use `./target/release/cf-solve`. With a prebuilt download, it is `./cloudflare-challenge-solver/cf-solve`.
+</details>
 
 ## Usage
 
 Solve a page and print its body:
 
 ```sh
-./target/release/cf-solve https://uam.proofofbot.de/
+cf-solve https://uam.proofofbot.de/
 ```
 
 The body goes to stdout and a summary to stderr:
@@ -90,16 +96,16 @@ cookies cf_clearance
 Print the headers to reuse instead of the body, cookie included:
 
 ```sh
-./target/release/cf-solve https://uam.proofofbot.de/ --clearance
+cf-solve https://uam.proofofbot.de/ --clearance
 ```
 
 Go through a proxy, with the time zone taken from the exit's country:
 
 ```sh
-./target/release/cf-solve https://uam.proofofbot.de/ --proxy socks5h://user:pass@host:1080 --detect-country
+cf-solve https://uam.proofofbot.de/ --proxy socks5h://user:pass@host:1080 --detect-country
 ```
 
-`scripts/solve.sh` takes the same arguments, rebuilds when the sources changed, and retries up to `CF_ATTEMPTS` (default 3) times with a new seed. `CF_LOG=1` prints the timeline of a run.
+## Flags
 
 | flag | meaning |
 |---|---|
@@ -129,13 +135,13 @@ Go through a proxy, with the time zone taken from the exit's country:
 Run the widgets on a page and print the token:
 
 ```sh
-./target/release/cf-solve https://api.proofofbot.de/test/turnstile/basic --turnstile
+cf-solve https://api.proofofbot.de/test/turnstile/basic --turnstile
 ```
 
 Build the widget from its sitekey without loading the page. Use this when the widget only shows up after a form interaction, or the page is heavy:
 
 ```sh
-./target/release/cf-solve https://api.proofofbot.de/test/turnstile/login --sitekey 0x4AAAAAAGtnZwlh62xwDwBR --action login
+cf-solve https://api.proofofbot.de/test/turnstile/login --sitekey 0x4AAAAAAGtnZwlh62xwDwBR --action login
 ```
 
 The solver serves a one-widget page at the URL you pass, so Cloudflare checks that origin against the sitekey's allowed hostnames. Pass the site's real URL, and the same `--action` and `--cdata` its own widget uses if the backend checks them.
@@ -210,6 +216,26 @@ let options = research_cf::Options::new(url).with_transport(std::sync::Arc::new(
 CF_CURL_PROXY=socks5h://127.0.0.1:1080 cargo run --release --example curl_transport -- https://uam.proofofbot.de/
 ```
 
+## Concurrency
+
+Each solve has its own thread, V8 isolate, cookie jar, seed, identity and exit. Only the network runtime is shared.
+
+```rust
+use research_cf::Options;
+
+let jobs: Vec<_> = (0..200).map(|index| Options::new(url).with_seed(index).with_synthetic_identity()).collect();
+let results = research_cf::solve_many(jobs, 20);
+```
+
+`solve_many` keeps at most 20 solves in flight and returns results in job order. `solve` is safe to call from your own threads too.
+
+Measured on an Apple M3 (8 cores), 5 solves in a row:
+
+| | passed without PoW | escalated to checkbox |
+|---|---|---|
+| CPU per solve | 1.5 s | 2.0 s |
+| wall time per solve (p50) | 1.7 s | 2.6 s |
+
 ## Other tools
 
 * `cf-sites` solves every line of `tests/sites.txt` (`url | status | body marker`) and exits non-zero if one misses. `--only npmjs` runs a subset.
@@ -228,6 +254,11 @@ The default profile is Chrome on an Apple M3 Mac, recorded into `profiles/mac`. 
 * The wrapped symbol carries the ICU version. A `v8` upgrade that moves ICU needs the name changed in `build.rs` and `src/session.rs`.
 * `--unsafe-gpu` makes the rendered canvas and WebGL output disagree with the reported GPU.
 * Only one machine profile ships. Others have to be recorded and passed with `--machine`.
+
+## Contributions
+I'd be very delighted if someone could make a PR with a overhauled README that isn't as headache inducing as this.
+
+Also need Npm/Pypi/Go/... packages setup and ci-cd releases to them. 
 
 ## Contact 
 
