@@ -180,7 +180,7 @@ mod tests {
 
   #[test]
   fn sessions_read_their_own_machine_directory() {
-    let directory = std::env::temp_dir().join(format!("cloudflare-challenge-solver-machine-{}", std::process::id()));
+    let directory = std::env::temp_dir().join(format!("cfsolve-machine-{}", std::process::id()));
     std::fs::create_dir_all(&directory).unwrap();
     std::fs::write(directory.join("machine.json"), r#"{"timeZone":"America/Chicago"}"#).unwrap();
     let custom = load(Some(&directory));
@@ -198,7 +198,7 @@ mod tests {
     assert_eq!(custom_zone.as_deref(), Some("America/Chicago"));
     assert_ne!(custom_zone, default_zone);
     assert_eq!(default_name, super::DEFAULT_PROFILE);
-    assert!(custom_name.starts_with("cloudflare-challenge-solver-machine-"));
+    assert!(custom_name.starts_with("cfsolve-machine-"));
     std::fs::remove_dir_all(&directory).unwrap();
   }
 }

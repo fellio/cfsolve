@@ -1,4 +1,4 @@
-use research_cf::{Error, Options, Outcome, Verdict, DEFAULT_TUNNEL};
+use cfsolve::{Error, Options, Outcome, Verdict, DEFAULT_TUNNEL};
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
@@ -27,7 +27,7 @@ fn main() -> ExitCode {
   if repeat > 1 || concurrency > 1 {
     return load(options, repeat.max(1), concurrency.max(1));
   }
-  match research_cf::solve(&options) {
+  match cfsolve::solve(&options) {
     Ok(outcome) if json => {
       println!("{}", outcome_json(&outcome));
       if outcome.cleared { ExitCode::SUCCESS } else { ExitCode::FAILURE }
@@ -58,7 +58,7 @@ fn main() -> ExitCode {
       }
       let mut refreshed = true;
       for round in 0..refreshes {
-        match research_cf::refresh(&options, &outcome.body) {
+        match cfsolve::refresh(&options, &outcome.body) {
           Ok(refresh) => {
             let cookie = refresh.cookie.as_deref().map(|cookie| format!("{}... {} chars", &cookie[..cookie.len().min(24)], cookie.len())).unwrap_or_else(|| "unchanged".into());
             eprintln!("refresh {} in {:.0} ms, clearance {cookie}", round + 1, refresh.elapsed.as_secs_f64() * 1000.0);
@@ -91,7 +91,7 @@ fn load(options: Options, repeat: usize, concurrency: usize) -> ExitCode {
   let base = options.seed.unwrap_or_else(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|since| since.as_nanos() as u64).unwrap_or(1));
   let jobs: Vec<Options> = (0..repeat).map(|index| options.clone().with_seed(base.wrapping_add(index as u64))).collect();
   let started = Instant::now();
-  let results = research_cf::solve_many(jobs, concurrency);
+  let results = cfsolve::solve_many(jobs, concurrency);
   let wall = started.elapsed().as_secs_f64();
   let mut times: Vec<f64> = Vec::new();
   let mut passed = 0;
@@ -104,7 +104,7 @@ fn load(options: Options, repeat: usize, concurrency: usize) -> ExitCode {
         if outcome.cleared {
           passed += 1;
         }
-        if outcome.verdict == research_cf::Verdict::Escalated {
+        if outcome.verdict == cfsolve::Verdict::Escalated {
           escalated += 1;
         }
       }
@@ -329,7 +329,7 @@ fn parse(arguments: &[String]) -> Result<Options, String> {
   }
   match sitekey {
     Some(sitekey) => {
-      let mut widget = research_cf::TurnstileWidget::new(sitekey);
+      let mut widget = cfsolve::TurnstileWidget::new(sitekey);
       if let Some(action) = action {
         widget = widget.with_action(action);
       }

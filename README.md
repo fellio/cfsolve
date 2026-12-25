@@ -1,126 +1,67 @@
-<p align="center">
-  <a name="top"></a>
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="images/logo-dark.svg" />
-    <source media="(prefers-color-scheme: light)" srcset="images/logo.svg" />
-    <img src="images/logo.svg" alt="Cloudflare Challenge Solver" width="468" />
-  </picture>
-</p>
+# cfsolve
 
-<p align="center">
-  <a href="https://github.com/proofofbots/cloudflare-challenge-solver/releases/latest"><img src="https://img.shields.io/github/v/release/proofofbots/cloudflare-challenge-solver?label=release" alt="Latest release" /></a>
-  <a href="https://github.com/proofofbots/cloudflare-challenge-solver/commits/main"><img src="https://img.shields.io/github/last-commit/proofofbots/cloudflare-challenge-solver?label=last%20update" alt="Last update" /></a>
-  <a href="https://github.com/proofofbots/cloudflare-challenge-solver/stargazers"><img src="https://img.shields.io/github/stars/proofofbots/cloudflare-challenge-solver" alt="Stars" /></a>
-  <a href="https://discord.gg/PQQUNm7CJa"><img src="https://img.shields.io/badge/Discord-join-5865F2?logo=discord&logoColor=white" alt="Discord" /></a>
-  <a href="https://proofofbot.de/"><img src="https://img.shields.io/badge/free_API-proofofbot.de-22c55e" alt="Free hosted API" /></a>
-</p>
+**Request-based Cloudflare Turnstile solver in Rust. No browser.**
 
-<p align="center">
-  Solves Cloudflare Managed Challenges and Turnstile widgets without a browser.
-</p>
+cfsolve runs the real Cloudflare challenge script inside a V8 sandbox with a synthetic browser
+environment and sends the HTTP requests itself, with a Chrome-like TLS fingerprint. It returns a
+Turnstile token for widgets (or a `cf_clearance` cookie for Managed Challenge pages) without
+starting Chrome, Playwright or any other browser.
 
-<p align="center">
-  <a href="#install">Install</a> ·
-  <a href="#reference">Reference</a> ·
-  <a href="#benchmarks">Benchmarks</a> ·
-  <a href="#limitations">Limits</a>
-</p>
+- **No browser process.** One V8 isolate per solve, plus a Rust HTTP transport (BoringSSL).
+- **Real challenge script.** The actual `api.js` and `h/g` orchestrator run unmodified; the solver
+  only provides the DOM/BOM/WebGL/WebGPU/fonts/Intl/UA-CH surface they probe.
+- **Turnstile widgets.** Page mode (`--turnstile`) or sitekey mode (`--sitekey`), with optional
+  `--action` / `--cdata`.
+- **Challenge pages.** Managed Challenges, including proof-of-work, return `cf_clearance`.
+- **CLI and Rust library.** `cf-solve` on the command line, `cfsolve` as a crate.
 
-## Highlights
+Verified on `https://dashboard.nonecap.com/signup` (sitekey `0x4AAAAAADkESu5VN02iaX-3`, api.js
+build `17ee31ac63b7`, `h/g` route): a real 858-character Turnstile token is issued in about 3–9
+seconds per solve.
 
-- Use `cf-solve` on the command line or `research_cf` in Rust.
-- Each concurrent solve has its own V8 isolate, cookie jar and browser fingerprint.
-- On an Apple M3, [median solve time](#benchmarks) was **1.7 s** without proof of work and **2.6 s** with a checkbox.
+## Build
 
-## Install
-
-[Download the latest release](https://github.com/proofofbots/cloudflare-challenge-solver/releases/latest) for Linux (x86-64 or ARM64), macOS (Apple silicon) or Windows (x86-64).
-
-<details>
-<summary><a name="prebuilt-binaries"></a><strong>Prebuilt binaries</strong> &nbsp;·&nbsp; Terminal install</summary>
-<br>
-
-**Linux and macOS**
+Requirements: Rust stable (edition 2024), CMake, a C/C++ compiler, libclang, and NASM on
+Linux/Windows (BoringSSL). The `v8` crate fetches/builds V8 on first build.
 
 ```sh
-curl -fsSL "https://github.com/proofofbots/cloudflare-challenge-solver/releases/latest/download/cloudflare-challenge-solver-$(uname -s)-$(uname -m).tar.gz" | tar xz
-./cloudflare-challenge-solver/cf-solve https://uam.proofofbot.de/
+cargo build --release --bin cf-solve
+./target/release/cf-solve https://dashboard.nonecap.com/signup --turnstile --wait 40
 ```
 
-**Windows (PowerShell)**
+Release builds use fat LTO; the first build takes a few minutes, incremental builds 1–2 minutes.
 
-```powershell
-Invoke-WebRequest https://github.com/proofofbots/cloudflare-challenge-solver/releases/latest/download/cloudflare-challenge-solver-Windows-x86_64.zip -OutFile solver.zip
-Expand-Archive solver.zip -DestinationPath .
-.\cloudflare-challenge-solver\cf-solve.exe https://uam.proofofbot.de/
-```
-
-</details>
-
-<details>
-<summary><a name="build-from-source"></a><strong>From source</strong> &nbsp;·&nbsp; Rust and CMake</summary>
-<br>
-
-Building from source requires stable Rust and CMake. Windows also requires the MSVC toolchain.
+## Quick start
 
 ```sh
-git clone https://github.com/proofofbots/cloudflare-challenge-solver
-cd cloudflare-challenge-solver
-cargo build --release
+# 1) Page mode: load the real page (runs its scripts, including Next.js hydration)
+cf-solve https://dashboard.nonecap.com/signup --turnstile --wait 40
+
+# 2) Sitekey mode: serve a one-widget page at the given URL and solve that
+cf-solve https://dashboard.nonecap.com/signup --turnstile --sitekey 0x4AAAAAADkESu5VN02iaX-3 --wait 40
 ```
 
-Cargo writes the binaries to `target/release/`.
+- The token is printed to **stdout** (one line); progress and the summary go to **stderr**.
+- Exit code `0` means a token was obtained.
+- `--json` prints the whole outcome as one JSON object:
 
-</details>
-
-## Reference
-
-<details>
-<summary><a name="usage"></a><strong>Command line</strong> &nbsp;·&nbsp; Examples</summary>
-<br>
-
-**Response body**
-
-```sh
-cf-solve https://uam.proofofbot.de/
+```json
+{"cleared": true, "status": 200, "verdict": "passed", "elapsed_ms": 2875,
+ "turnstile": "1.KVQZV27v39dIGVgMl7cqaGXlHFBKDewnbj_ifJ...", "exit": {"address": "87.200.91.193", "colo": "DXB", "country": "AE"}}
 ```
 
-The response body goes to `stdout` and the summary to `stderr`.
+- `CF_LOG=1` prints the timeline (requests, postMessages, JS timings) to stderr.
 
-```text
-$ ./scripts/solve.sh https://uam.satellitelayer7.st/nginx_status
-ok
-HTTP 200 after 2669 ms, escalated: bad IP rep, solving PoW
-fingerprint mac (MacIntel, Chrome 158, Apple M3, 8 cores, 16 GB, 1710x1107 @2x), TLS Chrome 149 (BoringSSL)
-state seed 0x84f6fefd8da6b78f, battery 23% discharging, downlink 1.4 Mbps, rtt 300 ms (3g), quota 10.00 GiB
-exit FI (HEL)
-cookies cf_clearance
-2706 ms
-```
-
-**Request headers**
-
-```sh
-cf-solve https://uam.proofofbot.de/ --clearance
-```
-
-**Proxy example**
-
-```sh
-cf-solve https://uam.proofofbot.de/ --proxy socks5h://user:pass@host:1080 --detect-country
-```
-
-</details>
-
-<details>
-<summary><a name="flags"></a><strong>CLI flags</strong> &nbsp;·&nbsp; Options and defaults</summary>
-<br>
+### CLI flags
 
 | Flag | Description |
-|---|---|
+| --- | --- |
+| `--turnstile` | print the page's Turnstile token instead of the body |
+| `--sitekey <key>` | build the Turnstile widget from this sitekey instead of loading the page |
+| `--action <name>` / `--cdata <value>` | widget action / cdata (with `--sitekey`) |
 | `--wait <seconds>` | time limit, default 20 |
 | `--proxy <url>` | `http://` or `socks5h://` |
-| `--secondary-proxy <url>` | sends the challenge orchestrate script through this proxy instead |
+| `--secondary-proxy <url>` | send the challenge orchestrate script through this proxy instead |
 | `--tunnel` | shorthand for `--proxy socks5h://127.0.0.1:1080` |
 | `--country <code>` | sets the reported time zone |
 | `--detect-country` | looks up the exit's country first and sets the time zone from it |
@@ -130,183 +71,95 @@ cf-solve https://uam.proofofbot.de/ --proxy socks5h://user:pass@host:1080 --dete
 | `--machine <dir>` | loads another machine profile than the built-in `profiles/mac` |
 | `--clearance` | prints the request headers to reuse instead of the body |
 | `--clearance-only` | stops as soon as `cf_clearance` is set |
-| `--turnstile` | prints the page's Turnstile token instead of the body |
-| `--sitekey <key>` `--action <name>` `--cdata <value>` | builds the Turnstile widget from these instead of loading the page |
 | `--json` | prints the whole outcome as one JSON object |
 | `--minimal` | prints only the status line |
-| `--refresh <n>` | reruns the page's challenge script n times after the solve and reports each new clearance |
+| `--refresh <n>` | reruns the page's challenge script n times after the solve |
 | `--rounds <n>` | challenges to solve in one call, default 3 |
 | `--v8-flags <flags>` | passed to V8 after the defaults in `src/solve.rs` |
 | `--repeat <n>` `--concurrency <n>` | load mode: one seed per solve, prints aggregate stats |
 
-</details>
+## How it works
 
-<details>
-<summary><a name="turnstile"></a><strong>Turnstile</strong> &nbsp;·&nbsp; CLI and Rust examples</summary>
-<br>
+1. `api.js` is fetched and executed in a V8 isolate. It creates the challenge iframe
+   (`/cdn-cgi/challenge-platform/h/g/turnstile/f/av0/rch/<widget>/<sitekey>/auto`), which the solver
+   runs as a second realm inside the same isolate.
+2. The orchestrator script probes the environment (DOM, canvas, WebGL, WebGPU, fonts, Intl, UA-CH,
+   WebRTC, audio, workers, …) and encrypts its payloads. The solver implements those browser APIs
+   in `src/impls/` on top of a recorded macOS Chrome profile (`profiles/mac`).
+3. Turnstile flow: `fo1` (~1.9 KB) → ~200 KB response → `fo2` (~70 KB) → `interactiveBegin`
+   (checkbox shown) → the solver clicks it (`src/impls/interact.rs`) → `fo3` (~73 KB) → `complete`
+   message → token extracted from the `postMessage` (`src/impls/trace.rs`).
+4. Every `fetch` / `XHR` / WebSocket / WebRTC request made by the script is bridged to the Rust
+   transport (`src/transport.rs`, `src/http.rs`), which sends it with Chrome's TLS fingerprint and
+   header order.
+5. For Managed Challenge pages, the same machinery runs the challenge page's orchestrator,
+   including proof-of-work, and collects `cf_clearance`.
 
-**Page widget**
-
-```sh
-cf-solve https://api.proofofbot.de/test/turnstile/basic --turnstile
-```
-
-**Widget by sitekey**
-
-```sh
-cf-solve https://api.proofofbot.de/test/turnstile/login --sitekey 0x4AAAAAAGtnZwlh62xwDwBR --action login
-```
-
-The solver serves a one-widget page at the URL you pass, so Cloudflare checks that origin against the sitekey's allowed hostnames.
-
-**Rust**
-
-```rust
-use research_cf::{Options, TurnstileWidget};
-
-let outcome = research_cf::solve(&Options::new("https://api.proofofbot.de/test/turnstile/basic").with_turnstile())?;
-let token = outcome.turnstile.expect("token");
-
-let widget = TurnstileWidget::new("0x4AAAAAAGtnZwlh62xwDwBR").with_action("login");
-let outcome = research_cf::solve(&Options::new("https://api.proofofbot.de/test/turnstile/login").with_turnstile_widget(widget))?;
-```
-
-The solver stops before the page callback runs. Turnstile tokens are single-use.
-
-A Managed Challenge in front of the page gets solved first. If a widget uses `execution: "execute"` and the page has not called `turnstile.execute()` within 600 ms, the solver calls it.
-
-</details>
-
-<details>
-<summary><a name="library"></a><strong>Rust library</strong> &nbsp;·&nbsp; Setup and transports</summary>
-<br>
+## Rust library
 
 ```toml
 [dependencies]
-cloudflare-challenge-solver = { path = "../cloudflare-challenge-solver" }
+cfsolve = { path = "../cfsolve" }
 ```
-
-The Rust crate name is `research_cf`.
 
 ```rust
-let outcome = research_cf::solve(&research_cf::Options::new("https://uam.proofofbot.de/").with_tunnel())?;
-println!("{} {}", outcome.status, outcome.body);
+use cfsolve::{Options, TurnstileWidget};
+
+let outcome = cfsolve::solve(&Options::new("https://dashboard.nonecap.com/signup").with_turnstile())?;
+let token = outcome.turnstile.expect("token");
+
+let widget = TurnstileWidget::new("0x4AAAAAADkESu5VN02iaX-3");
+let outcome = cfsolve::solve(&Options::new("https://dashboard.nonecap.com/signup").with_turnstile_widget(widget))?;
 ```
 
-**HTTP client example**
+Each solve has its own thread, V8 isolate, cookie jar, seed, identity and exit; only the network
+runtime is shared. `cfsolve::solve_many(jobs, concurrency)` runs a batch.
 
-```rust
-let outcome = research_cf::solve(&research_cf::Options::new(url))?;
-let clearance = &outcome.clearance;
+Other binaries in the crate:
 
-let mut request = ureq::get(url);
-for (name, value) in &clearance.headers {
-    request = request.set(name, value);
-}
-let body = request.call()?.into_string()?;
-```
+- `cf-sites` solves every line of `tests/sites.txt` (`url | status | body marker`).
+- `cf-request` sends one request described by JSON on stdin through the solver's TLS stack.
+- `cf-fetch <url>` follows redirects without running JavaScript and prints headers and cookies.
 
-`clearance.headers` holds the headers Chrome would send for a document request to that host, in Chrome's order, with the cookie. `cf_clearance` is bound to the exit address and the user agent.
+## Debugging and analysis
 
-**Custom transport**
-
-```rust
-use research_cf::{HttpRequest, HttpResponse, Reply, Transport};
-
-struct MyStack;
-
-impl Transport for MyStack {
-    fn dispatch(&self, request: HttpRequest, reply: Reply) {
-        std::thread::spawn(move || match my_https_call(&request) {
-            Ok((status, headers, body)) => reply.respond(HttpResponse::new(status, headers, body)),
-            Err(error) => reply.fail(error.to_string()),
-        });
-    }
-}
-
-let options = research_cf::Options::new(url).with_transport(std::sync::Arc::new(MyStack));
-```
-
-`examples/curl_transport.rs` implements `Transport` with `curl`.
+The solver has built-in hooks for comparing its payloads against a real browser:
 
 ```sh
-CF_CURL_PROXY=socks5h://127.0.0.1:1080 cargo run --release --example curl_transport -- https://uam.proofofbot.de/
+# Dump /fo/ request and response bodies, and the session key
+CF_LOG=1 CF_DUMP_FO=/tmp/fo CF_DUMP_KEYS=/tmp/keys \
+  cf-solve https://dashboard.nonecap.com/signup --turnstile --sitekey 0x4AAAAAADkESu5VN02iaX-3 --wait 40
+
+# Decrypt a dumped payload (s16 is fixed per challenge build)
+python3 tools/fo_decrypt.py /tmp/fo/fo-10-req.bin /tmp/keys/key-0-iframe.bin \
+  64584341535a5447656f4f7272465351 /tmp/fo3.pt.bin
+
+# Compare two decrypted payloads as strings
+python3 tools/fo_diff.py /tmp/fo3.pt.bin.json /tmp/chrome-fo3.pt.bin.json
 ```
 
-</details>
+`tools/cdp-capture.py` captures the same artefacts from a real Chrome (via blowser) as an oracle:
+the 128-byte session key, every `/fo/` request/response, the ray id and the final token.
 
-<details>
-<summary><a name="concurrency"></a><strong>Concurrency</strong> &nbsp;·&nbsp; State and job order</summary>
-<br>
-
-Each solve has its own thread, V8 isolate, cookie jar, seed, identity and exit. Only the network runtime is shared.
-
-```rust
-use research_cf::Options;
-
-let jobs: Vec<_> = (0..200).map(|index| Options::new(url).with_seed(index).with_synthetic_identity()).collect();
-let results = research_cf::solve_many(jobs, 20);
-```
-
-In this example, `solve_many` runs up to 20 jobs at a time and returns results in job order. The single-job `solve` function is thread-safe.
-
-</details>
-
-<details>
-<summary><a name="other-tools"></a><strong>Tools</strong> &nbsp;·&nbsp; Site tests and HTTP utilities</summary>
-<br>
-
-- `cf-sites` solves every line of `tests/sites.txt` (`url | status | body marker`) and exits non-zero if one misses. `--only npmjs` runs a subset.
-- `cf-request` sends one request exactly as described by JSON on stdin, through the solver's Chrome TLS stack, and prints the response as JSON.
-- `cf-fetch <url>` follows redirects without running any JavaScript and prints every hop's headers and the cookies set. `--out <dir>` saves the bodies.
-
-</details>
-
-## Benchmarks
-
-Times per solve, measured over five consecutive runs on an eight-core Apple M3.
-
-| Scenario | Median wall time | CPU time |
-|:---------|-----------------:|---------:|
-| No proof of work | **1.7 s** | 1.5 s |
-| Checkbox required | **2.6 s** | 2.0 s |
+See [AGENTS.md](AGENTS.md) for the full step-by-step workflow when Cloudflare changes the
+challenge (new build, `fail 600010`, 400 on `fo2`, missing DOM API, …).
 
 ## Limitations
 
-- The solver supports per-job time zones only on **Linux**.
-- The project ships one **browser profile**, recorded with Chrome on an Apple M3 Mac.
+- Turnstile tokens are single-use; the page callback (form submit) is not executed by the solver.
+- Cloudflare changes the challenge regularly. When it does, update the environment or the
+  transport; AGENTS.md describes how to find the difference.
+- One browser profile ships (`profiles/mac`, Chrome 159 on macOS). Other platforms need their own
+  recording (`--machine`).
+- Per-job time zones are only supported on Linux; on macOS/Windows the first solve sets the process
+  time zone.
+- Respect rate limits: repeated solves in a short window may return `400020` or `600010`.
 
-<details>
-<summary><a name="fingerprint"></a><strong>Technical notes</strong> &nbsp;·&nbsp; Profiles and ICU</summary>
-<br>
+## Credits and license
 
-**Browser profile**
+MIT — see [LICENSE](LICENSE).
 
-The default profile lives in `profiles/mac`. Battery and network state depend on the seed and the clock. The solver stores neither on disk.
-
-`--synthetic` picks display, window size, cores, memory, time zone and languages from `data/mac-corpus.json` and keeps the recorded GPU, so canvas, WebGL, audio and fonts still match the hardware it reports.
-
-- `--unsafe-gpu` makes the rendered canvas and WebGL output disagree with the reported GPU.
-- Additional profiles require a separate recording and `--machine`.
-
-**Time zones**
-
-On macOS and Windows, the first solve sets the time zone for the process. Later solves fail if they request a different one.
-
-On Linux, `build.rs` wraps ICU’s `TimeZone::createDefault`. The symbol includes the ICU version. If a `v8` upgrade changes that version, update the symbol in `build.rs` and `src/session.rs`.
-
-</details>
-
-## Contributions
-
-Help package the project for npm, PyPI or Go and automate releases. [Open an issue](https://github.com/proofofbots/cloudflare-challenge-solver/issues) or [join Discord](https://discord.gg/PQQUNm7CJa).
-
-If you use this project, please consider [linking back to the repository](https://github.com/proofofbots/cloudflare-challenge-solver).
-
----
-
-<p align="center">
-  <a name="license"></a><a href="LICENSE" title="MIT license">MIT</a> &nbsp;·&nbsp;
-  <a name="contact"></a><a href="mailto:proofofbot@pm.me">proofofbot@pm.me</a> &nbsp;·&nbsp;
-  <a href="#top">Top&nbsp;↑</a>
-</p>
+cfsolve builds on [proofofbots/cloudflare-challenge-solver](https://github.com/proofofbots/cloudflare-challenge-solver)
+(MIT), which provides the V8 sandbox, the browser environment and the transport. This project adds
+`MessageChannel`/`MessagePort` and `IntersectionObserver`/`ResizeObserver` (needed by real pages
+such as Next.js apps), the `CF_DUMP_FO` / `CF_DUMP_KEYS` analysis hooks, and the tools in `tools/`.

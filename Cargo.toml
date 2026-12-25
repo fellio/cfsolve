@@ -1,10 +1,10 @@
 [package]
-name = "cloudflare-challenge-solver"
+name = "cfsolve"
 version = "0.1.0"
 edition = "2024"
 
 [lib]
-name = "research_cf"
+name = "cfsolve"
 path = "src/lib.rs"
 
 [[bin]]

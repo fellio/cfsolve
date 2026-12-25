@@ -1,4 +1,4 @@
-use research_cf::{HttpRequest, HttpResponse, Options, Reply, Transport};
+use cfsolve::{HttpRequest, HttpResponse, Options, Reply, Transport};
 use std::io::Write;
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -61,7 +61,7 @@ fn main() {
   let url = std::env::args().nth(1).unwrap_or_else(|| "https://graph.vshield.pro/".into());
   let transport = Arc::new(CurlTransport { proxy: std::env::var("CF_CURL_PROXY").ok(), counter: AtomicU64::new(0) });
   let options = Options::new(url).with_transport(transport);
-  match research_cf::solve(&options) {
+  match cfsolve::solve(&options) {
     Ok(outcome) => {
       println!("{}", outcome.body.trim_end());
       eprintln!("HTTP {} after {:.0} ms, {}", outcome.status, outcome.elapsed.as_secs_f64() * 1000.0, outcome.verdict);

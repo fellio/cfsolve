@@ -1,4 +1,4 @@
-use research_cf::{Options, DEFAULT_TUNNEL};
+use cfsolve::{Options, DEFAULT_TUNNEL};
 use std::process::ExitCode;
 use std::time::Duration;
 
@@ -71,7 +71,7 @@ fn main() -> ExitCode {
       options = options.with_synthetic_identity();
     }
     ran += 1;
-    match research_cf::solve(&options) {
+    match cfsolve::solve(&options) {
       Ok(outcome) => {
         let status_ok = outcome.status == site.status;
         let marker_ok = outcome.body.contains(&site.marker);

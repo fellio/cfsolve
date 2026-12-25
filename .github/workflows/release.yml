@@ -53,24 +53,24 @@ jobs:
         if: runner.os != 'Windows'
         shell: bash
         run: |
-          mkdir -p dist/cloudflare-challenge-solver
-          cp target/${{ matrix.target }}/release/cf-{solve,sites,request,fetch} dist/cloudflare-challenge-solver/
-          tar -C dist -czf cloudflare-challenge-solver-${{ matrix.asset }}.tar.gz cloudflare-challenge-solver
+          mkdir -p dist/cfsolve
+          cp target/${{ matrix.target }}/release/cf-{solve,sites,request,fetch} dist/cfsolve/
+          tar -C dist -czf cfsolve-${{ matrix.asset }}.tar.gz cfsolve
 
       - name: Package
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force dist/cloudflare-challenge-solver | Out-Null
+          New-Item -ItemType Directory -Force dist/cfsolve | Out-Null
           foreach ($name in 'cf-solve', 'cf-sites', 'cf-request', 'cf-fetch') {
-            Copy-Item "target/${{ matrix.target }}/release/$name.exe" dist/cloudflare-challenge-solver/
+            Copy-Item "target/${{ matrix.target }}/release/$name.exe" dist/cfsolve/
           }
-          Compress-Archive -Path dist/cloudflare-challenge-solver -DestinationPath cloudflare-challenge-solver-${{ matrix.asset }}.zip
+          Compress-Archive -Path dist/cfsolve -DestinationPath cfsolve-${{ matrix.asset }}.zip
 
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.asset }}
-          path: cloudflare-challenge-solver-${{ matrix.asset }}.*
+          path: cfsolve-${{ matrix.asset }}.*
           if-no-files-found: error
 
   release:

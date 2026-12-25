@@ -550,10 +550,10 @@ mod tests {
   #[test]
   fn only_the_orchestrate_script_goes_through_the_secondary_proxy() {
     let request = |method: &str, context: &'static str, kind: &'static str, url: &str| crate::net::Request { method: method.into(), url: url.into(), headers: Vec::new(), body: None, context, kind, referrer: None };
-    let orchestrate = "https://uam.proofofbot.de/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a675a75ed8cc3291";
+    let orchestrate = "https://example.com/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=a675a75ed8cc3291";
     assert!(super::secondary_eligible(&request("GET", "page", "script", orchestrate)));
     assert!(!super::secondary_eligible(&request("GET", "page", "document", orchestrate)));
-    assert!(!super::secondary_eligible(&request("POST", "page", "xhr", "https://uam.proofofbot.de/cdn-cgi/challenge-platform/h/g/fo/1029449796:1796833333:3nWCyEo3")));
+    assert!(!super::secondary_eligible(&request("POST", "page", "xhr", "https://example.com/cdn-cgi/challenge-platform/h/g/fo/1029449796:1796833333:3nWCyEo3")));
     assert!(!super::secondary_eligible(&request("GET", "page", "script", "https://challenges.cloudflare.com/turnstile/v0/g/2ce35964cc79/api.js?onload=_a26c&render=e")));
   }
 

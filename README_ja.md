@@ -1,0 +1,166 @@
+# cfsolve
+
+**ブラウザを使わない、リクエストベースの Cloudflare Turnstile ソルバー（Rust）**
+
+cfsolve は V8 サンドボックスの中で本物の Cloudflare チャレンジスクリプトを実行し、合成したブラウザ環境
+（DOM / BOM / Canvas / WebGL / WebGPU / フォント / Intl / UA-CH など）を与えたうえで、HTTP リクエストは
+Rust 側（Chrome と同じ TLS フィンガープリント、BoringSSL）から直接送ります。Chrome や Playwright などの
+ブラウザプロセスを一切起動せずに、Turnstile ウィジェットのトークン（または Managed Challenge の
+`cf_clearance` Cookie）を取得します。
+
+- **ブラウザ不要。** 1 ソルブにつき 1 つの V8 isolate と、Rust の HTTP トランスポートだけ。
+- **本物のチャレンジスクリプトを実行。** `api.js` と `h/g` オーケストレーターをそのまま動かし、
+  ソルバーはそれらがプローブするブラウザ API を提供します。
+- **Turnstile ウィジェット対応。** ページモード（`--turnstile`）と sitekey モード（`--sitekey`）、
+  必要なら `--action` / `--cdata` も指定可能。
+- **チャレンジページ対応。** Managed Challenge（Proof of Work を含む）を解いて `cf_clearance` を返します。
+- **CLI と Rust ライブラリ。** コマンドラインは `cf-solve`、クレートとしては `cfsolve`。
+
+`https://dashboard.nonecap.com/signup`（sitekey `0x4AAAAAADkESu5VN02iaX-3`、api.js build
+`17ee31ac63b7`、`h/g` ルート）で検証済み：1 回あたり約 3〜9 秒で、本物の 858 文字の Turnstile トークンが発行されます。
+
+## ビルド
+
+必要なもの：Rust stable（edition 2024）、CMake、C/C++ コンパイラ、libclang、Linux/Windows では NASM
+（BoringSSL 用）。`v8` クレートが初回ビルド時に V8 を取得・ビルドします。
+
+```sh
+cargo build --release --bin cf-solve
+./target/release/cf-solve https://dashboard.nonecap.com/signup --turnstile --wait 40
+```
+
+リリースビルドは fat LTO のため、初回は数分、差分ビルドは 1〜2 分です。
+
+## クイックスタート
+
+```sh
+# 1) ページモード：実ページを読み込んで解く（Next.js のハイドレーションまで実行）
+cf-solve https://dashboard.nonecap.com/signup --turnstile --wait 40
+
+# 2) sitekey モード：指定 URL で 1 ウィジェットだけのページを合成して解く
+cf-solve https://dashboard.nonecap.com/signup --turnstile --sitekey 0x4AAAAAADkESu5VN02iaX-3 --wait 40
+```
+
+- トークンは **stdout** に 1 行、進捗とサマリは **stderr** に出ます。
+- 終了コード `0` でトークン取得成功。
+- `--json` を付けると結果全体を 1 行の JSON で出力します：
+
+```json
+{"cleared": true, "status": 200, "verdict": "passed", "elapsed_ms": 2875,
+ "turnstile": "1.KVQZV27v39dIGVgMl7cqaGXlHFBKDewnbj_ifJ...", "exit": {"address": "87.200.91.193", "colo": "DXB", "country": "AE"}}
+```
+
+- `CF_LOG=1` でタイムライン（リクエスト、postMessage、JS の実行時間など）を stderr に出力します。
+
+### CLI フラグ
+
+| フラグ | 説明 |
+| --- | --- |
+| `--turnstile` | ページの Turnstile トークンを本文の代わりに出力 |
+| `--sitekey <key>` | ページを読み込まず、この sitekey のウィジェットを組み立てて解く |
+| `--action <name>` / `--cdata <value>` | ウィジェットの action / cdata（`--sitekey` と併用） |
+| `--wait <seconds>` | 制限時間（既定 20 秒） |
+| `--proxy <url>` | `http://` または `socks5h://` |
+| `--secondary-proxy <url>` | オーケストレータースクリプトだけ別プロキシ経由にする |
+| `--tunnel` | `--proxy socks5h://127.0.0.1:1080` の短縮形 |
+| `--country <code>` | タイムゾーンを国コードから設定 |
+| `--detect-country` | 出口の国を調べてからタイムゾーンを設定 |
+| `--seed <number>` | マシン状態と identity を固定 |
+| `--synthetic` | seed から新しい identity を合成 |
+| `--unsafe-gpu` | 合成 identity に別の Apple GPU クラスを許可 |
+| `--machine <dir>` | 組み込みの `profiles/mac` 以外のマシンプロファイルを読み込む |
+| `--clearance` | 本文の代わりに再利用するリクエストヘッダを出力 |
+| `--clearance-only` | `cf_clearance` がセットされた時点で止める |
+| `--json` | 結果全体を 1 つの JSON オブジェクトで出力 |
+| `--minimal` | ステータス行だけ出力 |
+| `--refresh <n>` | 解いた後にチャレンジスクリプトを n 回再実行 |
+| `--rounds <n>` | 1 回の呼び出しで解くチャレンジ数（既定 3） |
+| `--v8-flags <flags>` | `src/solve.rs` の既定値の後に V8 へ渡すフラグ |
+| `--repeat <n>` `--concurrency <n>` | 負荷テストモード（seed ごとに 1 ソルブ、集計を出力） |
+
+## 仕組み
+
+1. `api.js` を取得して V8 isolate 内で実行。チャレンジ iframe
+   （`/cdn-cgi/challenge-platform/h/g/turnstile/f/av0/rch/<widget>/<sitekey>/auto`）を
+   同じ isolate 内の 2 つ目の realm として動かします。
+2. オーケストレータースクリプトは環境（DOM、canvas、WebGL、WebGPU、フォント、Intl、UA-CH、
+   WebRTC、audio、worker など）をプローブし、ペイロードを暗号化して送ります。ソルバーはそれらの
+   ブラウザ API を `src/impls/` に実装し、記録済みの macOS Chrome プロファイル（`profiles/mac`）を
+   使います。
+3. Turnstile の流れ：`fo1`（約 1.9 KB）→ 約 200 KB のレスポンス → `fo2`（約 70 KB）→
+   `interactiveBegin`（チェックボックス表示）→ ソルバーがクリック（`src/impls/interact.rs`）→
+   `fo3`（約 73 KB）→ `complete` メッセージ → `postMessage` からトークンを取り出す
+   （`src/impls/trace.rs`）。
+4. スクリプトが行う `fetch` / `XHR` / WebSocket / WebRTC はすべて Rust のトランスポート
+   （`src/transport.rs`、`src/http.rs`）に橋渡しされ、Chrome の TLS フィンガープリントとヘッダ順で送られます。
+5. Managed Challenge ページでも同じ仕組みでオーケストレーター（Proof of Work を含む）を実行し、
+   `cf_clearance` を回収します。
+
+## Rust ライブラリ
+
+```toml
+[dependencies]
+cfsolve = { path = "../cfsolve" }
+```
+
+```rust
+use cfsolve::{Options, TurnstileWidget};
+
+let outcome = cfsolve::solve(&Options::new("https://dashboard.nonecap.com/signup").with_turnstile())?;
+let token = outcome.turnstile.expect("token");
+
+let widget = TurnstileWidget::new("0x4AAAAAADkESu5VN02iaX-3");
+let outcome = cfsolve::solve(&Options::new("https://dashboard.nonecap.com/signup").with_turnstile_widget(widget))?;
+```
+
+各ソルブは独自のスレッド・V8 isolate・Cookie jar・seed・identity・出口を持ち、共有されるのは
+ネットワークランタイムだけです。`cfsolve::solve_many(jobs, concurrency)` でバッチ実行できます。
+
+クレートに含まれる他のバイナリ：
+
+- `cf-sites` — `tests/sites.txt`（`url | status | body marker`）の全行を解いて検証。
+- `cf-request` — stdin の JSON で記述した 1 リクエストをソルバーの TLS スタックで送信。
+- `cf-fetch <url>` — JavaScript を実行せずにリダイレクトを追い、ヘッダと Cookie を表示。
+
+## デバッグ・解析
+
+実ブラウザとペイロードを比較するためのフックが組み込まれています：
+
+```sh
+# /fo/ のリクエスト/レスポンス本文とセッションキーを保存
+CF_LOG=1 CF_DUMP_FO=/tmp/fo CF_DUMP_KEYS=/tmp/keys \
+  cf-solve https://dashboard.nonecap.com/signup --turnstile --sitekey 0x4AAAAAADkESu5VN02iaX-3 --wait 40
+
+# ダンプしたペイロードを復号（s16 はチャレンジビルドごとに固定）
+python3 tools/fo_decrypt.py /tmp/fo/fo-10-req.bin /tmp/keys/key-0-iframe.bin \
+  64584341535a5447656f4f7272465351 /tmp/fo3.pt.bin
+
+# 復号済みペイロード 2 つを文字列として差分比較
+python3 tools/fo_diff.py /tmp/fo3.pt.bin.json /tmp/chrome-fo3.pt.bin.json
+```
+
+`tools/cdp-capture.py` は実 Chrome（blowser 経由）から同じ成果物（128 バイトのセッションキー、
+`/fo/` のリクエスト/レスポンス、ray id、最終トークン）をオラクルとして採取します。
+
+Cloudflare がチャレンジを変更したとき（新ビルド、`fail 600010`、`fo2` で 400、未実装の DOM API など）の
+手順は [AGENTS.md](AGENTS.md) に詳しく書いてあります。
+
+## 制限事項
+
+- Turnstile トークンは単回使用です。ページ側のコールバック（フォーム送信）はソルバー内では実行されません。
+- Cloudflare は頻繁にチャレンジを変更します。変更された場合は環境またはトランスポートを更新してください
+  （差分の見つけ方は AGENTS.md）。
+- 同梱のブラウザプロファイルは 1 つ（`profiles/mac`、macOS の Chrome 159）です。他のプラットフォームは
+  別途記録が必要です（`--machine`）。
+- ソルブごとのタイムゾーン指定は Linux のみ対応です。macOS/Windows では最初のソルブがプロセスの
+  タイムゾーンを設定します。
+- 短時間に連続実行すると `400020` や `600010` が返ることがあります。レート制限に注意してください。
+
+## クレジット・ライセンス
+
+MIT — [LICENSE](LICENSE) を参照。
+
+cfsolve は [proofofbots/cloudflare-challenge-solver](https://github.com/proofofbots/cloudflare-challenge-solver)
+（MIT）をベースにしています。V8 サンドボックス、ブラウザ環境、トランスポートは同プロジェクトによるものです。
+このプロジェクトでの追加分は、`MessageChannel`/`MessagePort` と `IntersectionObserver`/`ResizeObserver`
+（Next.js などの実ページで必要）、`CF_DUMP_FO` / `CF_DUMP_KEYS` の解析フック、`tools/` の各ツールです。
