@@ -203,3 +203,11 @@ The default profile is Chrome on an Apple M3 Mac, recorded into `profiles/mac`. 
 * The wrapped symbol carries the ICU version. A `v8` upgrade that moves ICU needs the name changed in `build.rs` and `src/session.rs`.
 * `--unsafe-gpu` makes the rendered canvas and WebGL output disagree with the reported GPU.
 * Only one machine profile ships. Others have to be recorded and passed with `--machine`.
+
+## Contact 
+
+Email: proofofbot@pm.me
+
+## License
+
+Licensed under the [MIT License](LICENSE). If you use this project, linking back to [this repository](https://github.com/proofofbots/cloudflare-challenge-solver) is appreciated!
