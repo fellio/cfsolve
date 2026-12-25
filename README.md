@@ -33,13 +33,38 @@ Measured on an Apple M3 (8 cores), 5 solves in a row:
 
 ## Installation
 
+### Prebuilt binaries
+
+Linux (x86_64, aarch64) and macOS (Apple Silicon), latest release:
+
+```sh
+curl -fsSL https://github.com/proofofbots/cloudflare-challenge-solver/releases/latest/download/cloudflare-challenge-solver-$(uname -s)-$(uname -m).tar.gz | tar xz
+./cloudflare-challenge-solver/cf-solve https://uam.proofofbot.de/
+```
+
+Windows (x86_64), in PowerShell:
+
+```powershell
+Invoke-WebRequest https://github.com/proofofbots/cloudflare-challenge-solver/releases/latest/download/cloudflare-challenge-solver-Windows-x86_64.zip -OutFile solver.zip
+Expand-Archive solver.zip -DestinationPath .
+.\cloudflare-challenge-solver\cf-solve.exe https://uam.proofofbot.de/
+```
+
+The Linux builds need glibc 2.35 or newer (Ubuntu 22.04, Debian 12). Intel Macs have to build from source.
+
+### From source
+
 You need a current stable Rust (the crate uses edition 2024) and CMake.
 
 ```sh
+git clone https://github.com/proofofbots/cloudflare-challenge-solver
+cd cloudflare-challenge-solver
 cargo build --release
 ```
 
 On Windows, use the MSVC toolchain (`x86_64-pc-windows-msvc`) with the Visual Studio Build Tools. V8 has no prebuilt library for the GNU toolchain.
+
+The examples below use `./target/release/cf-solve`. With a prebuilt download, it is `./cloudflare-challenge-solver/cf-solve`.
 
 ## Usage
 
