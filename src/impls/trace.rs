@@ -47,7 +47,15 @@ pub fn forced_key(label: &str) -> Option<Vec<u8>> {
 }
 
 pub fn session_key(label: &str, bytes: &[u8]) {
-  KEYS.with(|keys| keys.borrow_mut().push((label.to_string(), bytes.to_vec())));
+  KEYS.with(|keys| {
+    let mut keys = keys.borrow_mut();
+    let index = keys.len();
+    keys.push((label.to_string(), bytes.to_vec()));
+    if let Ok(dir) = std::env::var("CF_DUMP_KEYS") {
+      let _ = std::fs::create_dir_all(&dir);
+      let _ = std::fs::write(format!("{dir}/key-{index}-{label}.bin"), bytes);
+    }
+  });
 }
 
 pub fn cookie_set(realm: RealmId, name: &str, value: &str) {

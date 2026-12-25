@@ -22,11 +22,13 @@ pub mod iterators;
 pub mod layout;
 pub mod location;
 pub mod media;
+pub mod message_channel;
 pub mod misc;
 pub mod mutation;
 pub mod navigator;
 pub mod network;
 pub mod node;
+pub mod observers;
 pub mod performance;
 pub mod pow;
 pub mod scripts;
@@ -135,7 +137,7 @@ fn table() -> &'static HashMap<(&'static str, &'static str, Kind), Handler> {
   static TABLE: OnceLock<HashMap<(&'static str, &'static str, Kind), Handler>> = OnceLock::new();
   TABLE.get_or_init(|| {
     let mut map = HashMap::new();
-    let groups: Vec<Vec<Entry>> = vec![own_entries(), node::entries(), collections::entries(), events::entries(), window::entries(), document::entries(), location::entries(), navigator::entries(), performance::entries(), misc::entries(), css::entries(), network::entries(), html_elements::entries(), frames::entries(), mutation::entries(), geometry::entries(), matrix::entries(), range::entries(), policy::entries(), media::entries(), worker::entries(), trusted_types::entries(), canvas::entries(), webgl::entries(), webgpu::entries(), text_metrics::entries(), audio::entries(), webrtc::entries(), device::entries(), abort::entries(), socket::entries(), transfer::entries(), iterators::entries(), form_data::entries(), custom_elements::entries(), streams::entries()];
+    let groups: Vec<Vec<Entry>> = vec![own_entries(), node::entries(), collections::entries(), events::entries(), window::entries(), document::entries(), location::entries(), navigator::entries(), performance::entries(), misc::entries(), css::entries(), network::entries(), html_elements::entries(), frames::entries(), mutation::entries(), geometry::entries(), matrix::entries(), range::entries(), policy::entries(), media::entries(), worker::entries(), trusted_types::entries(), canvas::entries(), webgl::entries(), webgpu::entries(), text_metrics::entries(), audio::entries(), webrtc::entries(), device::entries(), abort::entries(), socket::entries(), transfer::entries(), iterators::entries(), form_data::entries(), custom_elements::entries(), streams::entries(), message_channel::entries(), observers::entries()];
     for group in groups {
       for (iface, member, kind, handler) in group {
         map.insert((iface, member, kind), handler);

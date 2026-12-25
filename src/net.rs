@@ -110,6 +110,15 @@ pub fn next_index() -> usize {
 pub fn send(request: Request, then: Continuation) {
   let at = host::with(|host| host.started.elapsed().as_secs_f64() * 1000.0);
   host::log(format!("request {} {} {} {}", request.context, request.kind, request.method, &request.url[..request.url.len().min(120)]));
+  if let Ok(dir) = std::env::var("CF_DUMP_FO") {
+    if request.url.contains("/fo/") {
+      if let Some(body) = &request.body {
+        let index = NET.with(|net| net.borrow().sent.len());
+        let _ = std::fs::create_dir_all(&dir);
+        let _ = std::fs::write(format!("{dir}/fo-{index}-req.bin"), body);
+      }
+    }
+  }
   NET.with(|net| {
     let mut net = net.borrow_mut();
     let id = net.next_id;
@@ -282,6 +291,11 @@ pub fn continuation(id: u64, response: &Result<Response, String>) -> Option<Cont
         net.sent[index].status = Some(response.status);
         net.sent[index].response_bytes = response.body.len();
         net.sent[index].response = Some(ResponseMeta { status: response.status, headers: response.headers.clone(), protocol: response.protocol.clone(), encoded_size: response.encoded_size, decoded_size: response.body.len() });
+        if let Ok(dir) = std::env::var("CF_DUMP_FO") {
+          if net.sent[index].request.url.contains("/fo/") {
+            let _ = std::fs::write(format!("{dir}/fo-{index}-resp.bin"), &response.body);
+          }
+        }
       }
     }
     net.pending.remove(&id)
