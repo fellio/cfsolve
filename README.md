@@ -38,7 +38,7 @@ Measured on an Apple M3 (8 cores), 5 solves in a row:
 Linux (x86_64, aarch64) and macOS (Apple Silicon), latest release:
 
 ```sh
-curl -fsSL https://github.com/proofofbots/cloudflare-challenge-solver/releases/latest/download/cloudflare-challenge-solver-$(uname -s)-$(uname -m).tar.gz | tar xz
+curl -fsSL "https://github.com/proofofbots/cloudflare-challenge-solver/releases/latest/download/cloudflare-challenge-solver-$(uname -s)-$(uname -m).tar.gz" | tar xz
 ./cloudflare-challenge-solver/cf-solve https://uam.proofofbot.de/
 ```
 
