@@ -1,7 +1,7 @@
 """Capture a real Chrome's Turnstile flow as an oracle (reference fo payloads + token).
 
 Usage:
-  /Users/harutoueda/Downloads/unch-browser/.venv/bin/python tools/cdp-capture.py <url> <outdir> [click_delay_seconds]
+  $BLOWSER_PYTHON tools/cdp-capture.py <url> <outdir> [click_delay_seconds]
 
 Writes into <outdir>:
   zc.json            the 128-byte session key (crypto.getRandomValues(128) inside the challenge iframe)
@@ -10,12 +10,12 @@ Writes into <outdir>:
   ray.txt            the challenge ray id
   result.json        {"token": "..."} when the widget succeeds
 
-Requires blowser (headless Chromium) at /Users/harutoueda/Downloads/unch-browser.
+Requires blowser (headless Chromium); set BLOWSER_PATH (default ~/Downloads/unch-browser).
 The challenge iframe is auto-attached with waitForDebuggerOnStart; a breakpoint on
 crypto.getRandomValues captures the session key, and Network events capture /fo/ traffic.
 """
 import asyncio, json, os, sys, time, base64
-sys.path.insert(0, "/Users/harutoueda/Downloads/unch-browser")
+sys.path.insert(0, os.path.expanduser(os.environ.get("BLOWSER_PATH", "~/Downloads/unch-browser")))
 from blowser import aopen_browser
 
 URL = sys.argv[1] if len(sys.argv) > 1 else "https://dashboard.nonecap.com/signup"

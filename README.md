@@ -1,5 +1,7 @@
 # cfsolve
 
+**English** | [日本語](README_ja.md) | [AGENTS.md](AGENTS.md)
+
 **Request-based Cloudflare Turnstile solver in Rust. No browser.**
 
 cfsolve runs the real Cloudflare challenge script inside a V8 sandbox with a synthetic browser
@@ -18,6 +20,18 @@ starting Chrome, Playwright or any other browser.
 Verified on `https://dashboard.nonecap.com/signup` (sitekey `0x4AAAAAADkESu5VN02iaX-3`, api.js
 build `17ee31ac63b7`, `h/g` route): a real 858-character Turnstile token is issued in about 3–9
 seconds per solve.
+
+### Tested sites
+
+| Site | Mode | Result |
+| --- | --- | --- |
+| `https://dashboard.nonecap.com/signup` | page / sitekey | token (858 chars), ~3–9 s |
+| `https://capskip.com/captcha-demo/cloudflare-turnstile/` | page / sitekey | token (858 chars), ~8 s |
+| `https://nopecha.com/demo/turnstile` | page | token (21-char test token), ~4 s |
+| `https://2captcha.com/demo/cloudflare-turnstile` | sitekey | token (21-char test token), ~3 s |
+
+Page mode needs the site's own scripts to render the widget; if a site's JavaScript fails in the
+sandbox (e.g. module-only scripts), use `--sitekey` with the widget's sitekey.
 
 ## Build
 
@@ -47,7 +61,7 @@ cf-solve https://dashboard.nonecap.com/signup --turnstile --sitekey 0x4AAAAAADkE
 
 ```json
 {"cleared": true, "status": 200, "verdict": "passed", "elapsed_ms": 2875,
- "turnstile": "1.KVQZV27v39dIGVgMl7cqaGXlHFBKDewnbj_ifJ...", "exit": {"address": "87.200.91.193", "colo": "DXB", "country": "AE"}}
+ "turnstile": "1.KVQZV27v39dIGVgMl7cqaGXlHFBKDewnbj_ifJ...", "exit": {"address": "203.0.113.10", "colo": "FRA", "country": "DE"}}
 ```
 
 - `CF_LOG=1` prints the timeline (requests, postMessages, JS timings) to stderr.

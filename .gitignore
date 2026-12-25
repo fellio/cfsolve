@@ -6,3 +6,6 @@
 *.rej
 .vscode/
 .idea/
+proxies.txt
+*.har
+reference/

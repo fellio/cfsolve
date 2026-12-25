@@ -1,5 +1,7 @@
 # cfsolve
 
+[English](README.md) | **日本語** | [AGENTS.md](AGENTS.md)
+
 **ブラウザを使わない、リクエストベースの Cloudflare Turnstile ソルバー（Rust）**
 
 cfsolve は V8 サンドボックスの中で本物の Cloudflare チャレンジスクリプトを実行し、合成したブラウザ環境
@@ -18,6 +20,19 @@ Rust 側（Chrome と同じ TLS フィンガープリント、BoringSSL）から
 
 `https://dashboard.nonecap.com/signup`（sitekey `0x4AAAAAADkESu5VN02iaX-3`、api.js build
 `17ee31ac63b7`、`h/g` ルート）で検証済み：1 回あたり約 3〜9 秒で、本物の 858 文字の Turnstile トークンが発行されます。
+
+### 動作確認済みサイト
+
+| サイト | モード | 結果 |
+| --- | --- | --- |
+| `https://dashboard.nonecap.com/signup` | ページ / sitekey | トークン（858 文字）、約 3〜9 秒 |
+| `https://capskip.com/captcha-demo/cloudflare-turnstile/` | ページ / sitekey | トークン（858 文字）、約 8 秒 |
+| `https://nopecha.com/demo/turnstile` | ページ | トークン（21 文字のテストトークン）、約 4 秒 |
+| `https://2captcha.com/demo/cloudflare-turnstile` | sitekey | トークン（21 文字のテストトークン）、約 3 秒 |
+
+ページモードはサイト自身のスクリプトがウィジェットを描画する必要があります。サイトの JavaScript が
+サンドボックス内で失敗する場合（モジュール専用スクリプトなど）は、ウィジェットの sitekey を
+`--sitekey` に渡してください。
 
 ## ビルド
 
@@ -47,7 +62,7 @@ cf-solve https://dashboard.nonecap.com/signup --turnstile --sitekey 0x4AAAAAADkE
 
 ```json
 {"cleared": true, "status": 200, "verdict": "passed", "elapsed_ms": 2875,
- "turnstile": "1.KVQZV27v39dIGVgMl7cqaGXlHFBKDewnbj_ifJ...", "exit": {"address": "87.200.91.193", "colo": "DXB", "country": "AE"}}
+ "turnstile": "1.KVQZV27v39dIGVgMl7cqaGXlHFBKDewnbj_ifJ...", "exit": {"address": "203.0.113.10", "colo": "FRA", "country": "DE"}}
 ```
 
 - `CF_LOG=1` でタイムライン（リクエスト、postMessage、JS の実行時間など）を stderr に出力します。

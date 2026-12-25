@@ -1,5 +1,7 @@
 # AGENTS.md — working on cfsolve
 
+[English README](README.md) | [日本語 README](README_ja.md)
+
 This file is for agents (and humans) maintaining cfsolve when Cloudflare changes the challenge.
 It explains how the solver is put together, how to find what changed, and how to fix it.
 
@@ -127,7 +129,7 @@ Payload format (for reading the inflated bytes):
 ### 4.3 Capture a real Chrome oracle
 
 ```sh
-/Users/harutoueda/Downloads/unch-browser/.venv/bin/python tools/cdp-capture.py \
+$BLOWSER_PYTHON tools/cdp-capture.py \
   https://dashboard.nonecap.com/signup /tmp/chrome-oracle 7.0
 ```
 
@@ -137,8 +139,8 @@ Payload format (for reading the inflated bytes):
   final token (`result.json`).
 - Clicks the checkbox after `click_delay` seconds (default 7.0) at the widget's checkbox position.
 - If it prints `captured 0`, the breakpoint missed the first pause; rerun.
-- The script assumes blowser lives at `/Users/harutoueda/Downloads/unch-browser`; adjust the path
-  if needed.
+- `cdp-capture.py` imports blowser from `$BLOWSER_PATH` (default `~/Downloads/unch-browser`); set it
+  if blowser lives elsewhere.
 
 Decrypt Chrome's `fo3` the same way (convert `zc.json` to 128 raw bytes first):
 
