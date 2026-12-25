@@ -8,6 +8,29 @@ Solves Cloudflare's Managed Challenge and Turnstile without a browser. Cloudflar
 
 ![solving a challenge](images/uam.png)
 
+## Concurrency
+
+Each solve has its own thread, V8 isolate, cookie jar, seed, identity and exit. Only the network runtime is shared, so one process runs many solves at once.
+
+```rust
+use research_cf::Options;
+
+let jobs: Vec<_> = (0..200).map(|index| Options::new(url).with_seed(index).with_synthetic_identity()).collect();
+let results = research_cf::solve_many(jobs, 20);
+```
+
+`solve_many` keeps at most 20 solves in flight and returns results in job order. `solve` is safe to call from your own threads too.
+
+![leaderboard](images/leaderboard.png)
+![speed](images/speed.png)
+
+Measured on an Apple M3 (8 cores), 5 solves in a row:
+
+| | passed without PoW | escalated to checkbox |
+|---|---|---|
+| CPU per solve | 1.5 s | 2.0 s |
+| wall time per solve (p50) | 1.7 s | 2.6 s |
+
 ## Installation
 
 You need a current stable Rust (the crate uses edition 2024) and CMake.
@@ -161,30 +184,6 @@ let options = research_cf::Options::new(url).with_transport(std::sync::Arc::new(
 ```sh
 CF_CURL_PROXY=socks5h://127.0.0.1:1080 cargo run --release --example curl_transport -- https://uam.proofofbot.de/
 ```
-
-## Concurrency
-
-Each solve has its own thread, V8 isolate, cookie jar, seed, identity and exit. Only the network runtime is shared.
-
-```rust
-let jobs: Vec<_> = (0..200).map(|index| Options::new(url).with_seed(index).with_synthetic_identity()).collect();
-let results = research_cf::solve_many(jobs, 20);
-```
-
-`solve_many` keeps at most 20 solves in flight and returns results in job order. `solve` is safe to call from your own threads too.
-
-![leaderboard](images/leaderboard.png)
-![speed](images/speed.png)
-
-Measured on 20 cores, 40 solves per run:
-
-| | passed without PoW | escalated to checkbox |
-|---|---|---|
-| CPU per solve | 4.6 s | 7.8 s |
-| wall time per solve, uncontended | 3.1 s | 3.1 s |
-| throughput ceiling | about 4 solves/s | about 2.5 solves/s |
-
-Most of the CPU goes to Cloudflare's proof of work, so cores set the ceiling. Going above the core count only adds latency. Each concurrent solve peaks at about 140 MB. `CF_HEAP_MB` (default 192) caps the V8 heap per solve, and `CF_NET_THREADS` sizes the network runtime (default: core count).
 
 ## Other tools
 
