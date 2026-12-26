@@ -29,6 +29,8 @@ seconds per solve.
 | `https://capskip.com/captcha-demo/cloudflare-turnstile/` | page / sitekey | token (858 chars), ~8 s |
 | `https://nopecha.com/demo/turnstile` | page | token (21-char test token), ~4 s |
 | `https://2captcha.com/demo/cloudflare-turnstile` | sitekey | token (21-char test token), ~3 s |
+| `https://tools.ozeu.net/` (IUAM) | challenge page | HTTP 200 + `cf_clearance`, ~8 s |
+| `https://capskip.com/captcha-demo/cloudflare-challenge/` (IUAM) | challenge page | HTTP 200 + `cf_clearance`, ~10 s |
 
 Page mode needs the site's own scripts to render the widget; if a site's JavaScript fails in the
 sandbox (e.g. module-only scripts), use `--sitekey` with the widget's sitekey.
@@ -91,6 +93,23 @@ cf-solve https://dashboard.nonecap.com/signup --turnstile --sitekey 0x4AAAAAADkE
 | `--rounds <n>` | challenges to solve in one call, default 3 |
 | `--v8-flags <flags>` | passed to V8 after the defaults in `src/solve.rs` |
 | `--repeat <n>` `--concurrency <n>` | load mode: one seed per solve, prints aggregate stats |
+
+### IUAM / Managed Challenge pages
+
+For a page behind "I'm Under Attack Mode" or a Managed Challenge, pass the page URL without
+`--turnstile`. The solver runs the challenge page's orchestrator (`/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1`),
+solves the proof-of-work and the Turnstile widget it embeds, collects `cf_clearance`, then requests
+the page again and prints the cleared body:
+
+```sh
+cf-solve https://tools.ozeu.net/ --wait 40            # prints the cleared page (HTTP 200)
+cf-solve https://tools.ozeu.net/ --wait 40 --json     # {"cleared": true, "verdict": "passed", "cookies": [{"name": "cf_clearance", ...}], ...}
+cf-solve https://tools.ozeu.net/ --wait 40 --clearance  # prints the headers to reuse (with the cookie)
+cf-solve https://tools.ozeu.net/ --wait 40 --clearance-only  # stops as soon as cf_clearance is set
+```
+
+`cf_clearance` is bound to the exit IP address and the user agent, so reuse the headers from
+`--clearance` (or the same `--proxy` and profile) for follow-up requests.
 
 ## How it works
 

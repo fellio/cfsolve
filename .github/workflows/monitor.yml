@@ -16,6 +16,10 @@ concurrency:
 env:
   TARGET_URL: https://dashboard.nonecap.com/signup
   SITEKEY: 0x4AAAAAADkESu5VN02iaX-3
+  IUAM_URL: https://tools.ozeu.net/
+  IUAM_MARKER: OZEU Web Tool Portal
+  IUAM2_URL: https://capskip.com/captcha-demo/cloudflare-challenge/
+  IUAM2_MARKER: Cloudflare Challenge Demo
   # 16-byte payload constant for the current challenge build (17ee31ac63b7).
   # If the build changes, decryption may fail; the raw dumps are still uploaded.
   S16: 64584341535a5447656f4f7272465351
@@ -65,9 +69,41 @@ jobs:
           echo "code=$code" >> "$GITHUB_OUTPUT"
           exit 0
 
+      - name: "Solve (IUAM: tools.ozeu.net)"
+        id: iuam1
+        run: |
+          mkdir -p out/fo-iuam1 out/keys-iuam1
+          set +e
+          CF_LOG=1 CF_DUMP_FO=out/fo-iuam1 CF_DUMP_KEYS=out/keys-iuam1 \
+            ./target/release/cf-solve "$IUAM_URL" --wait 40 --json \
+            > out/iuam1.json 2> out/iuam1.log
+          code=$?
+          if [ "$code" = "0" ]; then
+            python3 -c "import json,sys; d=json.load(open('out/iuam1.json')); sys.exit(0 if d.get('cleared') and '$IUAM_MARKER' in d.get('body','') else 1)" || code=1
+          fi
+          echo "exit=$code" >> out/iuam1.log
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          exit 0
+
+      - name: "Solve (IUAM: capskip challenge)"
+        id: iuam2
+        run: |
+          mkdir -p out/fo-iuam2 out/keys-iuam2
+          set +e
+          CF_LOG=1 CF_DUMP_FO=out/fo-iuam2 CF_DUMP_KEYS=out/keys-iuam2 \
+            ./target/release/cf-solve "$IUAM2_URL" --wait 40 --json \
+            > out/iuam2.json 2> out/iuam2.log
+          code=$?
+          if [ "$code" = "0" ]; then
+            python3 -c "import json,sys; d=json.load(open('out/iuam2.json')); sys.exit(0 if d.get('cleared') and '$IUAM2_MARKER' in d.get('body','') else 1)" || code=1
+          fi
+          echo "exit=$code" >> out/iuam2.log
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          exit 0
+
       - name: Decrypt dumped payloads
         run: |
-          for mode in sitekey page; do
+          for mode in sitekey page iuam1 iuam2; do
             key=$(ls out/keys-$mode/key-*-iframe.bin 2>/dev/null | head -1)
             [ -n "$key" ] || continue
             mkdir -p out/decrypted-$mode
@@ -95,13 +131,15 @@ jobs:
           ok=1
           [ "${{ steps.sitekey.outputs.code }}" = "0" ] || ok=0
           [ "${{ steps.page.outputs.code }}" = "0" ] || ok=0
+          [ "${{ steps.iuam1.outputs.code }}" = "0" ] || ok=0
+          [ "${{ steps.iuam2.outputs.code }}" = "0" ] || ok=0
           run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           gh label create monitor --color FBCA04 --description "Turnstile monitor failure" 2>/dev/null || true
           existing=$(gh issue list --label monitor --state open --json number --jq '.[0].number' || true)
           if [ "$ok" = "1" ]; then
-            echo "both modes issued tokens"
+            echo "all modes passed"
             if [ -n "$existing" ]; then
-              gh issue comment "$existing" --body "Recovered: both modes issued tokens in $run_url"
+              gh issue comment "$existing" --body "Recovered: all modes passed in $run_url"
               gh issue close "$existing"
             fi
             exit 0
@@ -120,11 +158,21 @@ jobs:
             tail -n 40 out/page.log || true
             echo '```'
             echo
+            echo "## IUAM tools.ozeu.net (exit ${{ steps.iuam1.outputs.code }})"
+            echo '```'
+            tail -n 40 out/iuam1.log || true
+            echo '```'
+            echo
+            echo "## IUAM capskip challenge (exit ${{ steps.iuam2.outputs.code }})"
+            echo '```'
+            tail -n 40 out/iuam2.log || true
+            echo '```'
+            echo
             echo "Artifacts (logs, fo dumps, decrypted payloads): $run_url"
             echo "See AGENTS.md for the analysis workflow."
           } > "$body"
           if [ -n "$existing" ]; then
             gh issue comment "$existing" --body-file "$body"
           else
-            gh issue create --title "monitor: Turnstile solve failed" --label monitor --body-file "$body"
+            gh issue create --title "monitor: Turnstile/IUAM solve failed" --label monitor --body-file "$body"
           fi

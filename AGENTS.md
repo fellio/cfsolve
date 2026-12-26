@@ -67,7 +67,7 @@ CF_LOG=1 ./target/release/cf-solve https://dashboard.nonecap.com/signup --turnst
 | `turnstile no token after ... ms` | Widget never rendered or never executed; page scripts failed; `execute` message missing | `CF_LOG=1` timeline, `CF_DUMP_SCRIPTS`, Section 6 |
 | `400020` / `400021` / `400070` | Sitekey/domain mismatch (sitekey mode must use the site's real URL so the origin matches) | Use the page URL with `--sitekey` |
 | `no response within ... ms` / proxy errors | Network, proxy, timeout | `--wait`, `--proxy`, `CF_NET_THREADS` |
-| Challenge page (not Turnstile) fails | PoW / orchestrator change | `src/impls/pow.rs`, `worker_thread.rs`, `src/transport.rs` |
+| IUAM / Managed Challenge page fails (`cf-solve <url>` without `--turnstile`) | Challenge-page orchestrator or PoW changed; see section 5.1 | `src/impls/pow.rs`, `worker_thread.rs`, `src/transport.rs`, `src/solve.rs` |
 | `fail` with a different code | Read the code from the `fail` message; `600*` = generic challenge failure | Compare payloads |
 
 The challenge build is visible in the timeline: `api.js` redirects to
@@ -197,6 +197,49 @@ diffs are session-random values, then run the solver and check for a token.
 6. `src/net.rs` — every JS request goes through `send()`; responses come back via
    `continuation()`. `CF_DUMP_FO` writes `/fo/` bodies here.
 
+### 5.1 IUAM / Managed Challenge pages
+
+A page behind "I'm Under Attack Mode" or a Managed Challenge is solved by passing the page URL
+**without** `--turnstile`:
+
+```sh
+./target/release/cf-solve https://tools.ozeu.net/ --wait 40
+./target/release/cf-solve https://tools.ozeu.net/ --wait 40 --json
+./target/release/cf-solve https://tools.ozeu.net/ --wait 40 --clearance
+./target/release/cf-solve https://tools.ozeu.net/ --wait 40 --clearance-only
+```
+
+Flow (see `src/solve.rs::round` and `src/solve.rs::solve`):
+
+1. `GET <url>` returns `403` (or `503`) with a challenge page containing `cf_chl_opt`
+   (`cType: 'managed'` or `'interactive'`, `cFPWv: 'g'`, `cvId`, `cRay`, …). `challenge_page()`
+   detects it via `vendor::challenge_page`.
+2. The page realm loads the challenge page HTML and its orchestrator script
+   (`/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=…`), which runs in the page realm.
+3. The orchestrator creates a Turnstile iframe (`/cdn-cgi/challenge-platform/h/g/turnstile/f/av0/rch/<widget>/<sitekey>/<theme>/fbE/new/normal?lang=auto`)
+   and the solver runs it as a frame realm (same as the widget flow, section 5).
+4. The orchestrator also runs proof-of-work in a worker (`/cdn-cgi/challenge-platform/h/g/pat/…`,
+   `/di/…`, `/i/…` beacons) — `src/impls/pow.rs`, `src/impls/worker_thread.rs`.
+5. When the challenge is solved, the page posts to `/cdn-cgi/challenge-platform/h/g/fo/…` and the
+   response sets `cf_clearance` (`set-cookie` in the timeline). `solve.rs` then requests the page
+   again with the cookie and returns the cleared response (`HTTP 200`, `cleared: true`,
+   `verdict: passed` or `escalated` when the checkbox was shown).
+6. `--clearance` prints the request headers Chrome would send (including the cookie) for follow-up
+   requests; `--clearance-only` stops as soon as `cf_clearance` is set.
+
+When an IUAM page fails:
+
+- `CF_LOG=1` and look for: the `403` challenge page, the `orchestrate/chl_page/v1` request, the
+  `turnstile/f/av0/rch/…` iframe, the `pat/…` PoW requests (401 is normal on the first attempt),
+  the `fo/…` POSTs, and the `set-cookie … cf_clearance` line.
+- If the challenge page never clears, compare the `/fo/` payloads with a real Chrome capture of the
+  same URL (`tools/cdp-capture.py <url> <outdir>`) using section 4 — the same environment probes
+  are sent by the challenge page.
+- If the orchestrator script itself fails (`script error [page] …`), check for a missing DOM API
+  (section 6) or a new orchestrator layout (upstream fix).
+- `tests/sites.txt` includes two IUAM targets (`tools.ozeu.net`, `capskip.com/captcha-demo/cloudflare-challenge/`);
+  `cf-sites` runs them and checks the cleared body marker.
+
 ## 6. Adding a missing DOM API (page mode)
 
 When the real page fails with `illegal constructor X` or `missing call X`:
@@ -278,6 +321,13 @@ cargo build --release --bin cf-solve
 - Run each mode 2–3 times; check the summary line (`escalated: checkbox shown and clicked` or
   `passed without checkbox`).
 - No `script error` lines in the log.
+- IUAM / Managed Challenge pages:
+  ```sh
+  ./target/release/cf-solve https://tools.ozeu.net/ --wait 40 --json
+  ./target/release/cf-solve https://capskip.com/captcha-demo/cloudflare-challenge/ --wait 40 --json
+  ```
+  Both should print `"cleared": true`, `"status": 200`, a `cf_clearance` cookie and the cleared
+  page body (`OZEU Web Tool Portal` / `Cloudflare Challenge Demo`).
 
 ## 10. Known pitfalls
 

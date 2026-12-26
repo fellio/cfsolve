@@ -29,6 +29,8 @@ Rust 側（Chrome と同じ TLS フィンガープリント、BoringSSL）から
 | `https://capskip.com/captcha-demo/cloudflare-turnstile/` | ページ / sitekey | トークン（858 文字）、約 8 秒 |
 | `https://nopecha.com/demo/turnstile` | ページ | トークン（21 文字のテストトークン）、約 4 秒 |
 | `https://2captcha.com/demo/cloudflare-turnstile` | sitekey | トークン（21 文字のテストトークン）、約 3 秒 |
+| `https://tools.ozeu.net/`（IUAM） | チャレンジページ | HTTP 200 + `cf_clearance`、約 8 秒 |
+| `https://capskip.com/captcha-demo/cloudflare-challenge/`（IUAM） | チャレンジページ | HTTP 200 + `cf_clearance`、約 10 秒 |
 
 ページモードはサイト自身のスクリプトがウィジェットを描画する必要があります。サイトの JavaScript が
 サンドボックス内で失敗する場合（モジュール専用スクリプトなど）は、ウィジェットの sitekey を
@@ -92,6 +94,23 @@ cf-solve https://dashboard.nonecap.com/signup --turnstile --sitekey 0x4AAAAAADkE
 | `--rounds <n>` | 1 回の呼び出しで解くチャレンジ数（既定 3） |
 | `--v8-flags <flags>` | `src/solve.rs` の既定値の後に V8 へ渡すフラグ |
 | `--repeat <n>` `--concurrency <n>` | 負荷テストモード（seed ごとに 1 ソルブ、集計を出力） |
+
+### IUAM / Managed Challenge ページ
+
+「I'm Under Attack Mode」や Managed Challenge のページは、`--turnstile` を付けずにページ URL を渡します。
+ソルバーはチャレンジページのオーケストレーター（`/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1`）を実行し、
+Proof of Work と埋め込み Turnstile ウィジェットを解いて `cf_clearance` を取得したうえで、ページを再取得して
+クリア後の本文を出力します：
+
+```sh
+cf-solve https://tools.ozeu.net/ --wait 40            # クリア後のページ本文（HTTP 200）
+cf-solve https://tools.ozeu.net/ --wait 40 --json     # {"cleared": true, "verdict": "passed", "cookies": [{"name": "cf_clearance", ...}], ...}
+cf-solve https://tools.ozeu.net/ --wait 40 --clearance  # 再利用するリクエストヘッダ（Cookie 込み）を出力
+cf-solve https://tools.ozeu.net/ --wait 40 --clearance-only  # cf_clearance がセットされた時点で止める
+```
+
+`cf_clearance` は出口 IP と User-Agent に紐づくので、後続リクエストには `--clearance` のヘッダ（または同じ
+`--proxy` とプロファイル）を使ってください。
 
 ## 仕組み
 
