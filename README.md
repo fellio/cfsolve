@@ -2,7 +2,7 @@
 
 **English** | [日本語](README_ja.md) | [AGENTS.md](AGENTS.md)
 
-**Request-based Cloudflare Turnstile solver in Rust. No browser.**
+**Request-based Cloudflare Turnstile and IUAM (Managed Challenge) solver in Rust. No browser.**
 
 cfsolve runs the real Cloudflare challenge script inside a V8 sandbox with a synthetic browser
 environment and sends the HTTP requests itself, with a Chrome-like TLS fingerprint. It returns a
@@ -14,7 +14,7 @@ starting Chrome, Playwright or any other browser.
   only provides the DOM/BOM/WebGL/WebGPU/fonts/Intl/UA-CH surface they probe.
 - **Turnstile widgets.** Page mode (`--turnstile`) or sitekey mode (`--sitekey`), with optional
   `--action` / `--cdata`.
-- **Challenge pages.** Managed Challenges, including proof-of-work, return `cf_clearance`.
+- **IUAM / Managed Challenge pages.** Managed Challenges, including proof-of-work, return `cf_clearance`.
 - **CLI and Rust library.** `cf-solve` on the command line, `cfsolve` as a crate.
 
 Verified on `https://dashboard.nonecap.com/signup` (sitekey `0x4AAAAAADkESu5VN02iaX-3`, api.js

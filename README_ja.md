@@ -2,7 +2,7 @@
 
 [English](README.md) | **日本語** | [AGENTS.md](AGENTS.md)
 
-**ブラウザを使わない、リクエストベースの Cloudflare Turnstile ソルバー（Rust）**
+**ブラウザを使わない、リクエストベースの Cloudflare Turnstile / IUAM（Managed Challenge）ソルバー（Rust）**
 
 cfsolve は V8 サンドボックスの中で本物の Cloudflare チャレンジスクリプトを実行し、合成したブラウザ環境
 （DOM / BOM / Canvas / WebGL / WebGPU / フォント / Intl / UA-CH など）を与えたうえで、HTTP リクエストは
@@ -15,7 +15,7 @@ Rust 側（Chrome と同じ TLS フィンガープリント、BoringSSL）から
   ソルバーはそれらがプローブするブラウザ API を提供します。
 - **Turnstile ウィジェット対応。** ページモード（`--turnstile`）と sitekey モード（`--sitekey`）、
   必要なら `--action` / `--cdata` も指定可能。
-- **チャレンジページ対応。** Managed Challenge（Proof of Work を含む）を解いて `cf_clearance` を返します。
+- **IUAM / Managed Challenge ページ対応。** Managed Challenge（Proof of Work を含む）を解いて `cf_clearance` を返します。
 - **CLI と Rust ライブラリ。** コマンドラインは `cf-solve`、クレートとしては `cfsolve`。
 
 `https://dashboard.nonecap.com/signup`（sitekey `0x4AAAAAADkESu5VN02iaX-3`、api.js build
