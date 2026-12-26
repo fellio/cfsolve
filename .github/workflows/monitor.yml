@@ -1,0 +1,130 @@
+name: monitor
+
+on:
+  schedule:
+    - cron: "0 */5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: monitor
+  cancel-in-progress: false
+
+env:
+  TARGET_URL: https://dashboard.nonecap.com/signup
+  SITEKEY: 0x4AAAAAADkESu5VN02iaX-3
+  # 16-byte payload constant for the current challenge build (17ee31ac63b7).
+  # If the build changes, decryption may fail; the raw dumps are still uploaded.
+  S16: 64584341535a5447656f4f7272465351
+
+jobs:
+  solve:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: monitor
+
+      - name: Install NASM
+        run: sudo apt-get update && sudo apt-get install -y nasm
+
+      - name: Build
+        run: cargo build --release --locked --bin cf-solve
+
+      - name: Solve (sitekey mode)
+        id: sitekey
+        run: |
+          mkdir -p out/fo-sitekey out/keys-sitekey
+          set +e
+          CF_LOG=1 CF_DUMP_FO=out/fo-sitekey CF_DUMP_KEYS=out/keys-sitekey \
+            ./target/release/cf-solve "$TARGET_URL" --turnstile --sitekey "$SITEKEY" --wait 40 \
+            > out/sitekey.token 2> out/sitekey.log
+          code=$?
+          echo "exit=$code" >> out/sitekey.log
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          exit 0
+
+      - name: Solve (page mode)
+        id: page
+        run: |
+          mkdir -p out/fo-page out/keys-page
+          set +e
+          CF_LOG=1 CF_DUMP_FO=out/fo-page CF_DUMP_KEYS=out/keys-page \
+            ./target/release/cf-solve "$TARGET_URL" --turnstile --wait 40 \
+            > out/page.token 2> out/page.log
+          code=$?
+          echo "exit=$code" >> out/page.log
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          exit 0
+
+      - name: Decrypt dumped payloads
+        run: |
+          for mode in sitekey page; do
+            key=$(ls out/keys-$mode/key-*-iframe.bin 2>/dev/null | head -1)
+            [ -n "$key" ] || continue
+            mkdir -p out/decrypted-$mode
+            for req in out/fo-$mode/fo-*-req.bin; do
+              [ -e "$req" ] || continue
+              base=$(basename "$req" .bin)
+              python3 tools/fo_decrypt.py "$req" "$key" "$S16" "out/decrypted-$mode/$base.pt.bin" \
+                > "out/decrypted-$mode/$base.txt" 2>&1 || true
+            done
+          done
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: monitor-${{ github.run_number }}
+          path: out/
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Report
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          ok=1
+          [ "${{ steps.sitekey.outputs.code }}" = "0" ] || ok=0
+          [ "${{ steps.page.outputs.code }}" = "0" ] || ok=0
+          run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          gh label create monitor --color FBCA04 --description "Turnstile monitor failure" 2>/dev/null || true
+          existing=$(gh issue list --label monitor --state open --json number --jq '.[0].number' || true)
+          if [ "$ok" = "1" ]; then
+            echo "both modes issued tokens"
+            if [ -n "$existing" ]; then
+              gh issue comment "$existing" --body "Recovered: both modes issued tokens in $run_url"
+              gh issue close "$existing"
+            fi
+            exit 0
+          fi
+          body=$(mktemp)
+          {
+            echo "Run: $run_url"
+            echo
+            echo "## sitekey mode (exit ${{ steps.sitekey.outputs.code }})"
+            echo '```'
+            tail -n 40 out/sitekey.log || true
+            echo '```'
+            echo
+            echo "## page mode (exit ${{ steps.page.outputs.code }})"
+            echo '```'
+            tail -n 40 out/page.log || true
+            echo '```'
+            echo
+            echo "Artifacts (logs, fo dumps, decrypted payloads): $run_url"
+            echo "See AGENTS.md for the analysis workflow."
+          } > "$body"
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --body-file "$body"
+          else
+            gh issue create --title "monitor: Turnstile solve failed" --label monitor --body-file "$body"
+          fi
