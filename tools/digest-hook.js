@@ -15,3 +15,35 @@
     };
   } catch(e) { try { console.log('DIGESTOUT setup err', String(e)); } catch(_) {} }
 })();
+
+(function(){
+  try {
+    function logSvg(kind, el, value) {
+      try {
+        var info = { kind: kind, value: value, text: el && el.textContent, style: el && el.getAttribute && el.getAttribute('style'), cls: el && el.getAttribute && el.getAttribute('class'), x: el && el.getAttribute && el.getAttribute('x'), y: el && el.getAttribute && el.getAttribute('y'), idx: el && el.parentNode ? Array.prototype.indexOf.call(el.parentNode.children, el) : -1, count: el && el.parentNode ? el.parentNode.children.length : -1 };
+        console.log('SVGANS ' + JSON.stringify(info));
+      } catch(e) { console.log('SVGANS err ' + String(e)); }
+    }
+    if (typeof SVGGraphicsElement !== 'undefined' && SVGGraphicsElement.prototype.getBBox) {
+      var gb = SVGGraphicsElement.prototype.getBBox;
+      SVGGraphicsElement.prototype.getBBox = function() {
+        var r = gb.apply(this, arguments);
+        logSvg('getBBox', this, { x: r.x, y: r.y, width: r.width, height: r.height });
+        return r;
+      };
+    }
+    if (typeof SVGTextContentElement !== 'undefined') {
+      ['getComputedTextLength','getSubStringLength','getExtentOfChar','getStartPositionOfChar','getEndPositionOfChar','getRotationOfChar','getNumberOfChars','getCharNumAtPosition'].forEach(function(name){
+        var orig = SVGTextContentElement.prototype[name];
+        if (!orig) return;
+        SVGTextContentElement.prototype[name] = function() {
+          var r = orig.apply(this, arguments);
+          var v = r;
+          if (r && typeof r === 'object' && 'width' in r) v = { x: r.x, y: r.y, width: r.width, height: r.height };
+          logSvg(name, this, v);
+          return r;
+        };
+      });
+    }
+  } catch(e) { try { console.log('SVGANS setup err ' + String(e)); } catch(_) {} }
+})();
