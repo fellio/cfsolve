@@ -20,6 +20,7 @@ jobs:
       - name: Capture real Windows Turnstile flow with digest log
         shell: pwsh
         env:
+          HEADED: "1"
           CF_HOOK_CANVAS: "1"
           CF_HOOK_EXTRA: "tools/digest-hook.js"
         run: node tools/cdp-digest.mjs https://dashboard.nonecap.com/signup out 7.0
