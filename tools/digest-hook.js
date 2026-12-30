@@ -21,8 +21,8 @@
     function logSvg(kind, el, value) {
       try {
         var info = { kind: kind, value: value, text: el && el.textContent, style: el && el.getAttribute && el.getAttribute('style'), cls: el && el.getAttribute && el.getAttribute('class'), x: el && el.getAttribute && el.getAttribute('x'), y: el && el.getAttribute && el.getAttribute('y'), idx: el && el.parentNode ? Array.prototype.indexOf.call(el.parentNode.children, el) : -1, count: el && el.parentNode ? el.parentNode.children.length : -1 };
-        console.log('SVGANS ' + JSON.stringify(info));
-      } catch(e) { console.log('SVGANS err ' + String(e)); }
+        console.log('DIGESTOUT SVGANS ' + JSON.stringify(info));
+      } catch(e) { console.log('DIGESTOUT SVGANS err ' + String(e)); }
     }
     if (typeof SVGGraphicsElement !== 'undefined' && SVGGraphicsElement.prototype.getBBox) {
       var gb = SVGGraphicsElement.prototype.getBBox;
@@ -45,5 +45,5 @@
         };
       });
     }
-  } catch(e) { try { console.log('SVGANS setup err ' + String(e)); } catch(_) {} }
+  } catch(e) { try { console.log('DIGESTOUT SVGANS setup err ' + String(e)); } catch(_) {} }
 })();
