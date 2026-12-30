@@ -120,7 +120,10 @@ const PROBE = String.raw`(async () => {
     const comp = offline.createDynamicsCompressor(); comp.threshold.value = -52; comp.knee.value = 40; comp.ratio.value = 12; comp.attack.value = 0.0001; comp.release.value = 0.25;
     osc.connect(comp); comp.connect(offline.destination); osc.start(0);
     const buffer = await offline.startRendering();
-    out.audio = Array.from(buffer.getChannelData(0).slice(0, 1000)).map((value) => Math.round(value * 1e7) / 1e7);
+    const channel = buffer.getChannelData(0);
+    out.audio = Array.from(channel.slice(0, 1000)).map((value) => Math.round(value * 1e7) / 1e7);
+    out.audioExact = Array.from(channel.slice(0, 1000));
+    out.audioU32 = Array.from(new Uint32Array(channel.buffer, channel.byteOffset, Math.min(1000, channel.length)));
   } catch (error) {
     out.audioError = String(error);
   }

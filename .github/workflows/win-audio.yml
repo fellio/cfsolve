@@ -1,0 +1,28 @@
+name: win-audio
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [probe/win-audio]
+
+permissions:
+  contents: read
+
+jobs:
+  audio:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Capture exact Windows audio samples
+        shell: pwsh
+        run: node tools/fingerprint-probe.mjs out/fingerprint.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: win-audio
+          path: out/
+          if-no-files-found: warn
