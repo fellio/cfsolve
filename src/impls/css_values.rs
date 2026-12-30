@@ -374,6 +374,22 @@ pub fn computed(node: NodeId, pseudo: Option<&str>) -> Declarations {
     items.push((dashed, value, false));
   }
   if connected {
+    let positioned = items.iter().find(|(name, _, _)| name == "position").map(|(_, value, _)| value.as_str()).is_some_and(|value| matches!(value, "absolute" | "fixed"));
+    let floated = items.iter().find(|(name, _, _)| name == "float").map(|(_, value, _)| value.as_str()).is_some_and(|value| value != "none" && !value.is_empty());
+    if positioned || floated {
+      if let Some((_, display, _)) = items.iter_mut().find(|(name, _, _)| name == "display") {
+        let blockified = match display.as_str() {
+          "inline" | "inline-block" => Some("block"),
+          "inline-flex" => Some("flex"),
+          "inline-grid" => Some("grid"),
+          "inline-table" => Some("table"),
+          _ => None,
+        };
+        if let Some(value) = blockified {
+          *display = value.to_string();
+        }
+      }
+    }
     let current = items.iter().find(|(name, _, _)| name == "color").map(|(_, value, _)| computed_color(value, "rgb(0, 0, 0)")).unwrap_or_else(|| "rgb(0, 0, 0)".into());
     for (name, value, _) in items.iter_mut() {
       if is_color_property(name) {

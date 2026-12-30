@@ -1,0 +1,94 @@
+name: win-solver-test
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  artifact:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download solver artifact
+        shell: pwsh
+        run: |
+          $headers = @{ Authorization = "Bearer ${{ github.token }}"; Accept = "application/vnd.github+json" }
+          Invoke-WebRequest -Uri "https://api.github.com/repos/fellio/cfsolve/actions/artifacts/18160833535/zip" -Headers $headers -OutFile solver.zip
+          Expand-Archive solver.zip -DestinationPath solver -Force
+          Get-ChildItem solver -Recurse | Format-Table FullName,Length
+      - name: Extract profiles
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force testprofiles | Out-Null
+          foreach ($name in 'winprof9','f_wa','f_ma') {
+            New-Item -ItemType Directory -Force "testprofiles\$name" | Out-Null
+            tar -xzf "test-profiles\$name.tgz" -C "testprofiles\$name"
+          }
+      - name: Run solver
+        shell: pwsh
+        run: |
+          $exe = (Get-ChildItem solver -Recurse -Filter 'cf-solve.exe' | Select-Object -First 1).FullName
+          Write-Host "exe=$exe"
+          foreach ($name in 'winprof9','f_wa','f_ma') {
+            Write-Host "===== $name ====="
+            & $exe https://dashboard.nonecap.com/signup --turnstile --sitekey 0x4AAAAAADkESu5VN02iaX-3 --wait 10 --machine "testprofiles\$name" 2>&1 | Tee-Object -FilePath "$name.log"
+            Write-Host "exit=$LASTEXITCODE"
+            Start-Sleep -Seconds 8
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: win-solver-artifact-logs
+          path: "*.log"
+
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install NASM
+        shell: pwsh
+        run: |
+          choco install nasm -y --no-progress
+          echo "C:\Program Files\NASM" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+      - name: Cache cargo and build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-${{ runner.arch }}-cfsolve-v8-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-cfsolve-v8-
+      - name: Build release binary
+        run: cargo build --release --locked --bin cf-solve
+      - name: Extract profiles
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force testprofiles | Out-Null
+          foreach ($name in 'winprof9','f_wa','f_ma') {
+            New-Item -ItemType Directory -Force "testprofiles\$name" | Out-Null
+            tar -xzf "test-profiles\$name.tgz" -C "testprofiles\$name"
+          }
+      - name: Run solver
+        shell: pwsh
+        run: |
+          $exe = "target\release\cf-solve.exe"
+          foreach ($name in 'winprof9','f_wa','f_ma') {
+            Write-Host "===== $name ====="
+            & $exe https://dashboard.nonecap.com/signup --turnstile --sitekey 0x4AAAAAADkESu5VN02iaX-3 --wait 10 --machine "testprofiles\$name" 2>&1 | Tee-Object -FilePath "built-$name.log"
+            Write-Host "exit=$LASTEXITCODE"
+            Start-Sleep -Seconds 8
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: win-solver-built-logs
+          path: "built-*.log"
