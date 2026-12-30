@@ -2,6 +2,8 @@ name: win-solver-test
 
 on:
   workflow_dispatch:
+  push:
+    branches: [probe/win-solver]
 
 permissions:
   contents: read
