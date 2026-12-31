@@ -2,8 +2,8 @@
   try{
     var root=(typeof window!=='undefined')?window:(typeof self!=='undefined'?self:null);
     if(!root) return;
-    var logs=0;
-    function emit(rec){ if(logs>=500) return; logs++; try{ rec.rid=rid; rec.t=Math.round((root.performance&&root.performance.now)?root.performance.now():Date.now()); console.log('__CFHOOK__'+JSON.stringify(rec)); }catch(e){} }
+    var logs=0, counts={};
+    function emit(rec){ if(logs>=1800) return; var k=rec.kind||'x'; if(counts[k]===undefined) counts[k]=0; if(k==='arrpush' && counts[k]>=150) return; if(k.indexOf('canvas.')===0 && counts[k]>=120) return; if(counts[k]>=150) return; counts[k]++; logs++; try{ rec.rid=rid; rec.t=Math.round((root.performance&&root.performance.now)?root.performance.now():Date.now()); console.log('__CFHOOK__'+JSON.stringify(rec)); }catch(e){} }
     var rid=Math.floor(Math.random()*1e6);
     function stack(n){ try{ return String(new Error().stack||'').split('\n').slice(2,2+(n||5)).join(' <- ').slice(0,500); }catch(e){ return ''; } }
     function inCandNum(v){ return typeof v==='number' && ((v>=128&&v<=143)||(v>=1536&&v<=1551)||(v>=1648&&v<=1663)||(v>=1744&&v<=1759)||(v>=1952&&v<=1967)||(v>=2064&&v<=2079)); }
