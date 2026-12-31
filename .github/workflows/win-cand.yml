@@ -1,0 +1,26 @@
+name: win-cand
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cand:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Candidate codepoint font probe
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force out | Out-Null
+          node tools/cand-probe.mjs out/cand-probe.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: win-cand
+          path: out/cand-probe.json
