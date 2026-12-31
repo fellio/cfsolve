@@ -358,6 +358,13 @@ async function main() {
 
   const onScript = async (child, params) => {
     const url = params.url ?? "";
+    if (url.includes("/turnstile/f/av0/rch/")) {
+      try {
+        const src = await cdp.send("Debugger.getScriptSource", { scriptId: params.scriptId }, child);
+        const text = src.scriptSource ?? "";
+        if (text.length > 10000) writeFileSync(join(OUT, `challenge-script-${params.scriptId}.js`), text);
+      } catch {}
+    }
     if (!url.includes("/turnstile/f/av0/rch/") || armed.has(child)) return;
     armed.add(child);
     console.log("challenge script", child.slice(0, 6), params.scriptId);
@@ -407,6 +414,26 @@ async function main() {
   cdp.on("Target.attachedToTarget", (params) => {
     const child = params.sessionId;
     const info = params.targetInfo ?? {};
+    if (info.type === "worker" || info.type === "service_worker" || info.type === "shared_worker") {
+      cdp.on("Runtime.consoleAPICalled", (event) => {
+        const first = event.args && event.args[0];
+        const value = first && first.value;
+        if (typeof value !== "string" || !value.startsWith("__CFHOOK__")) return;
+        try {
+          const record = JSON.parse(value.slice("__CFHOOK__".length));
+          hookRecords.push(record);
+        } catch {}
+      }, child);
+      (async () => {
+        try {
+          await cdp.send("Runtime.enable", {}, child);
+        } catch {}
+        if (params.waitingForDebugger) {
+          try { await cdp.send("Runtime.runIfWaitingForDebugger", {}, child); } catch {}
+        }
+      })();
+      return;
+    }
     if (info.type === "iframe") {
       console.log("attached iframe", (info.url ?? "").slice(0, 80));
       cdp.on("Debugger.scriptParsed", (event) => { onScript(child, event); }, child);
