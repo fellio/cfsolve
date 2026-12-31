@@ -529,11 +529,11 @@ async function main() {
   }
   if (process.env.CF_SCAN_ARRAYS === "1") {
     const results = [];
-    results.push(await scanArrays(sid, "page"));
+    results.push(await scanArrays(cdp, sid, "page"));
     let ci = 0;
     for (const child of childSessions) {
       ci += 1;
-      results.push(await scanArrays(child, "child" + ci));
+      results.push(await scanArrays(cdp, child, "child" + ci));
     }
     writeFileSync(join(OUT, "array-scan.json"), JSON.stringify(results, null, 2));
     console.log("array-scan wrote", results.length, "sessions");
@@ -544,7 +544,7 @@ async function main() {
 }
 
 
-async function scanArrays(session, label) {
+async function scanArrays(cdp, session, label) {
   try {
     const proto = await cdp.send("Runtime.evaluate", { expression: "Array.prototype" }, session);
     const protoId = proto.result?.objectId;
