@@ -6,7 +6,7 @@
 // Writes into <outdir>: zc.json, fo-N-req.bin, fo-N-resp.bin, fo-N-headers.json, ray.txt, result.json.
 // Needs Node 22+ (global WebSocket) and Chrome (CHROME_PATH or the default install path).
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -204,7 +204,7 @@ const hookMain = function cfHookMain() {
         try {
           const text = typeof scriptURL === "string" ? urlTexts.get(scriptURL) : null;
           if (text && typeof text === "string") {
-            const patched = "(" + cfHookMain.toString() + ")();\n" + text;
+            const patched = "(" + cfHookMain.toString() + ")();\n" + (globalThis.__CF_EXTRA_SOURCE__ || "") + "\n" + text;
             const blob = new OrigBlob([patched], { type: "text/javascript" });
             const url = origCreate.call(URL, blob);
             return new OrigWorker(url, options);
@@ -217,7 +217,9 @@ const hookMain = function cfHookMain() {
     }
   } catch {}
 };
-const HOOK_SOURCE = `(${hookMain.toString()})();`;
+const extraPath = process.env.CF_HOOK_EXTRA;
+const extraSource = extraPath ? readFileSync(extraPath, "utf8") : "";
+const HOOK_SOURCE = `(${hookMain.toString()})();\n` + (extraSource ? `globalThis.__CF_EXTRA_SOURCE__ = ${JSON.stringify(extraSource)};\n` : "") + extraSource;
 
 async function main() {
   const port = 9333 + Math.floor(Math.random() * 500);
