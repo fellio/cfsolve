@@ -274,6 +274,7 @@ async function main() {
   await cdp.send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }, sid);
 
   let foCount = 0;
+  const childSessions = new Set();
   const hookRecords = [];
   cdp.on("Runtime.consoleAPICalled", (params) => {
     if (!HOOK_CANVAS) return;
@@ -435,6 +436,7 @@ async function main() {
       return;
     }
     if (info.type === "iframe") {
+      childSessions.add(child);
       console.log("attached iframe", (info.url ?? "").slice(0, 80));
       cdp.on("Debugger.scriptParsed", (event) => { onScript(child, event); }, child);
       cdp.on("Debugger.paused", (event) => { onPaused(child, event); }, child);
@@ -525,9 +527,107 @@ async function main() {
     writeFileSync(join(OUT, "canvas-hook.json"), JSON.stringify(hookRecords));
     console.log("hook records:", hookRecords.length);
   }
+  if (process.env.CF_SCAN_ARRAYS === "1") {
+    const results = [];
+    results.push(await scanArrays(sid, "page"));
+    let ci = 0;
+    for (const child of childSessions) {
+      ci += 1;
+      results.push(await scanArrays(child, "child" + ci));
+    }
+    writeFileSync(join(OUT, "array-scan.json"), JSON.stringify(results, null, 2));
+    console.log("array-scan wrote", results.length, "sessions");
+  }
   await sleep(300);
   try { ws.close(); } catch {}
   cleanup();
+}
+
+
+async function scanArrays(session, label) {
+  try {
+    const proto = await cdp.send("Runtime.evaluate", { expression: "Array.prototype" }, session);
+    const protoId = proto.result?.objectId;
+    if (!protoId) return { label, error: "no Array.prototype" };
+    const objs = await cdp.send("Runtime.queryObjects", { prototypeObjectId: protoId }, session);
+    const listId = objs.objects?.objectId;
+    if (!listId) return { label, error: "no queryObjects result" };
+    const found = await cdp.send("Runtime.callFunctionOn", {
+      objectId: listId,
+      functionDeclaration: `function(){
+        const cands=[];
+        const outers=[];
+        const candInfo=[];
+        for (const a of this) {
+          try {
+            if (!a || typeof a.length !== 'number' || a.length < 10 || a.length > 300) continue;
+            let ok=true, max=0;
+            for (let i=0;i<a.length;i++) { const v=a[i]; if (typeof v !== 'number' || !Number.isInteger(v) || v < 0 || v > 3000) { ok=false; break; } if (v>max) max=v; }
+            if (!ok || max < 100) continue;
+            // candidate-like: sparse block-of-16 pattern: count distinct high nibble bases
+            const blocks=new Set();
+            for (let i=0;i<a.length;i++) blocks.add(Math.floor(a[i]/16));
+            if (blocks.size < 2) continue;
+            cands.push(a);
+            candInfo.push({len:a.length, first:Array.prototype.slice.call(a,0,10), max, blocks:blocks.size});
+          } catch(e) {}
+        }
+        for (const a of this) {
+          try {
+            if (!a || typeof a.length !== 'number' || a.length > 100) continue;
+            let has=false;
+            for (let i=0;i<a.length;i++) { if (cands.includes(a[i])) { has=true; break; } }
+            if (!has) continue;
+            const types=Array.prototype.map.call(a, x => Array.isArray(x) ? ('arr:'+x.length) : (typeof x === 'string' ? 'str:'+x.slice(0,20) : typeof x));
+            outers.push({len:a.length, types});
+          } catch(e) {}
+        }
+        globalThis.__cfCandArrays = cands;
+        return {cands:candInfo.slice(0,30), outers:outers.slice(0,30)};
+      }`,
+      returnByValue: true
+    }, session);
+    // find plain objects holding candidate arrays
+    const objProto = await cdp.send("Runtime.evaluate", { expression: "Object.prototype" }, session);
+    const objProtoId = objProto.result?.objectId;
+    let parents = [];
+    if (objProtoId) {
+      const allObjs = await cdp.send("Runtime.queryObjects", { prototypeObjectId: objProtoId }, session);
+      const allId = allObjs.objects?.objectId;
+      if (allId) {
+        const pres = await cdp.send("Runtime.callFunctionOn", {
+          objectId: allId,
+          functionDeclaration: `function(){
+            const cands=globalThis.__cfCandArrays||[];
+            const out=[];
+            let scanned=0;
+            for (const o of this) {
+              if (!o || typeof o !== 'object' || o.nodeType) continue;
+              if (++scanned > 20000) break;
+              let keys; try { keys=Object.keys(o); } catch(e) { continue; }
+              if (keys.length > 40) continue;
+              for (const k of keys) {
+                let v; try { v=o[k]; } catch(e) { continue; }
+                if (cands.includes(v)) {
+                  let ctor=''; try { ctor=o.constructor && o.constructor.name || ''; } catch(e) {}
+                  let preview=''; try { preview=JSON.stringify(o).slice(0,300); } catch(e) {}
+                  out.push({key:k, ctor, keys:keys.slice(0,25), preview});
+                  if (out.length > 60) return out;
+                  break;
+                }
+              }
+            }
+            return out;
+          }`,
+          returnByValue: true
+        }, session);
+        parents = pres.result?.value ?? [];
+      }
+    }
+    return { label, found: found.result?.value, parents };
+  } catch (e) {
+    return { label, error: String(e) };
+  }
 }
 
 main().catch((error) => {
