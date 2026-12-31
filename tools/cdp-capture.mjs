@@ -219,7 +219,7 @@ const hookMain = function cfHookMain() {
 };
 const extraPath = process.env.CF_HOOK_EXTRA;
 const extraSource = extraPath ? readFileSync(extraPath, "utf8") : "";
-const HOOK_SOURCE = `(${hookMain.toString()})();\n` + (extraSource ? `globalThis.__CF_EXTRA_SOURCE__ = ${JSON.stringify(extraSource)};\n` : "") + extraSource;
+const HOOK_SOURCE = `globalThis.__CF_WORKER_EXTRA__ = ${JSON.stringify(extraSource)};\n` + `(${hookMain.toString()})();\n` + (extraSource ? `globalThis.__CF_EXTRA_SOURCE__ = ${JSON.stringify(extraSource)};\n` : "") + extraSource;
 
 async function main() {
   const port = 9333 + Math.floor(Math.random() * 500);

@@ -2,6 +2,8 @@
   try{
     var root=(typeof window!=='undefined')?window:(typeof self!=='undefined'?self:null);
     if(!root) return;
+    if(root.__cfhook_installed) return;
+    root.__cfhook_installed=true;
     var nativeSlice=Array.prototype.slice;
     var nativeStringify=JSON.stringify;
     var inHook=false;
@@ -84,7 +86,7 @@
     } }catch(e){}
     try{ if(typeof root.Worker==='function'){ var W=root.Worker; root.Worker=new Proxy(W,{construct:function(t,args,nt){ try{ emit({kind:'new.Worker',url:head(args[0],140),opts:args[1]?JSON.stringify(args[1]):'',st:stack(5)}); }catch(e){} return Reflect.construct(t,args,nt); }}); } }catch(e){}
     try{ if(typeof root.Blob==='function'){ var B=root.Blob; root.Blob=new Proxy(B,{construct:function(t,args,nt){ try{ var parts=args[0]||[]; var total=0; var cand=0; for(var i=0;i<parts.length;i++){ var s=String(parts[i]); total+=s.length; cand+=candCount(s); } emit({kind:'new.Blob',parts:parts.length,total:total,cand:cand,type:args[1]&&args[1].type,st:stack(4)}); }catch(e){} return Reflect.construct(t,args,nt); }}); } }catch(e){}
-    try{ if(root.Worker&&root.Worker.prototype&&root.Worker.prototype.postMessage){ var pm=root.Worker.prototype.postMessage; root.Worker.prototype.postMessage=function(msg){ try{ var s=typeof msg==='string'?msg:''; emit({kind:'worker.postMessage',len:s.length,cand:candCount(s),head:head(s,80),st:stack(4)}); }catch(e){} return pm.apply(this,arguments); }; } }catch(e){}
+    try{ if(root.Worker&&root.Worker.prototype&&root.Worker.prototype.postMessage){ var pm=root.Worker.prototype.postMessage; root.Worker.prototype.postMessage=function(msg){ try{ var s=typeof msg==='string'?msg:''; emit({kind:'worker.postMessage',len:s.length,cand:candCount(s),head:head(s,6000),st:stack(4)}); if(typeof msg==='string' && root.__CF_WORKER_EXTRA__ && msg.indexOf('__cfhook_installed')<0){ msg = root.__CF_WORKER_EXTRA__ + '\n' + msg; return pm.call(this,msg); } }catch(e){} return pm.apply(this,arguments); }; } }catch(e){}
     try{ if(root.DedicatedWorkerGlobalScope&&root.DedicatedWorkerGlobalScope.prototype&&root.DedicatedWorkerGlobalScope.prototype.postMessage){ var gpm=root.DedicatedWorkerGlobalScope.prototype.postMessage; root.DedicatedWorkerGlobalScope.prototype.postMessage=function(msg){ try{ var s=typeof msg==='string'?msg:''; emit({kind:'worker.postMessageOut',len:s.length,cand:candCount(s),head:head(s,80),st:stack(4)}); }catch(e){} return gpm.apply(this,arguments); }; } }catch(e){}
     try{ if(root.self&&root.self.eval){ var ev=root.self.eval; root.self.eval=function(code){ try{ emit({kind:'eval',len:String(code).length,cand:candCount(String(code)),head:head(code,80),st:stack(4)}); }catch(e){} return ev.apply(this,arguments); }; } }catch(e){}
     try{ if(root.JSON&&typeof root.JSON.stringify==='function'){ var jstr=root.JSON.stringify; root.JSON.stringify=function(){ var r=jstr.apply(this,arguments); if(inHook) return r; inHook=true; try{ var av=arguments[0]; if(Array.isArray(av)&&av.length>=4&&av.length<=300&&arrAllSmall(av)&&arrBlockSpread(av)>=3&&arrMax(av)>=128) emit({kind:'jsonarr',len:av.length,vals:nativeSlice.call(av,0,200),st:stack(8)}); }catch(e){} finally{ inHook=false; } return r; }; } }catch(e){}
