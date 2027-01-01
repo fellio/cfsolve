@@ -146,7 +146,7 @@ h!(history_length(scope, args, rv) {
   if crate::impls::window::is_detached(crate::impls::window::singleton_realm(id)) {
     return Err(Throw::Dom("SecurityError", "Failed to read the 'length' property from 'History': May not use a History object associated with a Document that is not fully active".into()));
   }
-  rv.set_uint32(1);
+  rv.set_uint32(2);
   Ok(())
 });
 

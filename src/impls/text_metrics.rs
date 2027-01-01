@@ -128,6 +128,11 @@ fn face_metrics(font: &str, text: &str, size: f64) -> Option<[Option<f64>; 12]> 
   Some([Some(width), left, right, ascent, descent, Some(line_ascent), Some(line_descent), None, None, Some((line_ascent as f32 * 0.8) as f64), Some(0.0), Some(-line_descent)])
 }
 
+pub fn text_width(font: &str, text: &str) -> Option<f64> {
+  let size = font_pixel_size(font);
+  recorded_text(font, text).and_then(|values| values.first().copied().flatten()).or_else(|| face_metrics(font, text, size).and_then(|metrics| metrics[0]))
+}
+
 pub fn measure_text<'s>(scope: &mut v8::PinScope<'s, '_>, font: &str, text: &str) -> v8::Local<'s, v8::Object> {
   let known = recorded_text(font, text);
   let size = font_pixel_size(font);

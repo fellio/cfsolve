@@ -77,6 +77,64 @@ impl Machine {
 
 static LOADED: Mutex<Vec<&'static Machine>> = Mutex::new(Vec::new());
 
+/// Returns true for profiles that identify as Windows. Used to keep Turnstile solves on the
+/// verified macOS/Linux profile paths; IUAM and other solves may still opt into Windows.
+pub fn profile_is_windows(directory: &Path) -> bool {
+  let name = directory.file_name().and_then(|value| value.to_str()).unwrap_or("").to_ascii_lowercase();
+  if name == "win" || name == "windows" || name.starts_with("win-") || name.starts_with("win_") {
+    return true;
+  }
+  let Ok(text) = std::fs::read_to_string(directory.join("profile.json")) else { return false; };
+  let Ok(profile) = serde_json::from_str::<serde_json::Value>(&text) else { return false; };
+  let platform = profile.get("platform").and_then(|value| value.as_str()).unwrap_or("");
+  let user_agent = profile.get("userAgent").and_then(|value| value.as_str()).unwrap_or("");
+  platform.eq_ignore_ascii_case("win32") || user_agent.contains("Windows NT") || user_agent.contains("Win64") || user_agent.contains("WOW64")
+}
+
+fn profile_roots(directory: &Path) -> Vec<PathBuf> {
+  let mut roots = Vec::new();
+  if let Some(parent) = directory.parent().filter(|parent| !parent.as_os_str().is_empty()) {
+    roots.push(parent.to_path_buf());
+  }
+  if let Ok(root) = std::env::var("CF_PROFILES_DIR") {
+    let root = root.trim();
+    if !root.is_empty() {
+      roots.push(PathBuf::from(root));
+    }
+  }
+  roots.push(PathBuf::from("profiles"));
+  if let Ok(executable) = std::env::current_exe() {
+    let mut current = executable.parent();
+    while let Some(path) = current {
+      let candidate = path.join("profiles");
+      if !roots.contains(&candidate) {
+        roots.push(candidate);
+      }
+      current = path.parent();
+    }
+  }
+  roots
+}
+
+/// Selects the profile for a Turnstile solve. A Windows profile (by directory name or by its
+/// `profile.json` platform/UA) is never used for Turnstile; it falls back to `mac`, then `linux`,
+/// then the embedded recorded macOS profile (`None`).
+pub fn turnstile_profile(directory: Option<&Path>) -> Option<PathBuf> {
+  let Some(directory) = directory else { return None; };
+  if !profile_is_windows(directory) {
+    return Some(directory.to_path_buf());
+  }
+  for root in profile_roots(directory) {
+    for name in ["mac", "linux"] {
+      let candidate = root.join(name);
+      if candidate.is_dir() && !profile_is_windows(&candidate) {
+        return Some(candidate);
+      }
+    }
+  }
+  None
+}
+
 pub fn load(directory: Option<&Path>) -> &'static Machine {
   let mut loaded = LOADED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
   if let Some(machine) = loaded.iter().find(|machine| machine.directory.as_deref() == directory) {
@@ -177,6 +235,20 @@ pub fn window_position(key: &str) -> f64 {
 mod tests {
   use super::{default_machine, load, value};
   use crate::session::{self, Session};
+
+  #[test]
+  fn turnstile_rejects_windows_profiles_and_falls_back_to_macos() {
+    let windows = std::path::Path::new("profiles/win");
+    let windows_real = std::path::Path::new("profiles/win-real");
+    let mac = std::path::Path::new("profiles/mac");
+    assert!(super::profile_is_windows(windows));
+    assert!(super::profile_is_windows(windows_real));
+    assert!(!super::profile_is_windows(mac));
+    let fallback = super::turnstile_profile(Some(windows)).expect("fallback profile");
+    assert!(fallback.ends_with("mac") || fallback.ends_with("linux"));
+    assert_eq!(super::turnstile_profile(None), None);
+    assert_eq!(super::turnstile_profile(Some(mac)), Some(mac.to_path_buf()));
+  }
 
   #[test]
   fn sessions_read_their_own_machine_directory() {

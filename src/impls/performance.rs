@@ -80,9 +80,9 @@ thread_local! {
   static DELIVERY: RefCell<HashSet<RealmId>> = RefCell::new(HashSet::new());
 }
 
-const RESOURCE_FIELDS: [&str; 25] = ["initiatorType", "deliveryType", "nextHopProtocol", "renderBlockingStatus", "contentType", "workerStart", "redirectStart", "redirectEnd", "fetchStart", "domainLookupStart", "domainLookupEnd", "connectStart", "secureConnectionStart", "connectEnd", "requestStart", "responseStart", "firstInterimResponseStart", "finalResponseHeadersStart", "responseEnd", "transferSize", "encodedBodySize", "decodedBodySize", "responseStatus", "serverTiming", "contentEncoding"];
+const RESOURCE_FIELDS: [&str; 31] = ["initiatorType", "deliveryType", "nextHopProtocol", "renderBlockingStatus", "contentType", "contentEncoding", "workerStart", "workerRouterEvaluationStart", "workerCacheLookupStart", "workerMatchedRouterSource", "workerFinalRouterSource", "workerMatchedSourceType", "workerFinalSourceType", "redirectStart", "redirectEnd", "fetchStart", "domainLookupStart", "domainLookupEnd", "connectStart", "secureConnectionStart", "connectEnd", "requestStart", "responseStart", "firstInterimResponseStart", "finalResponseHeadersStart", "responseEnd", "transferSize", "encodedBodySize", "decodedBodySize", "responseStatus", "serverTiming"];
 const NAVIGATION_FIELDS: [&str; 14] = ["unloadEventStart", "unloadEventEnd", "domInteractive", "domContentLoadedEventStart", "domContentLoadedEventEnd", "domComplete", "loadEventStart", "loadEventEnd", "type", "redirectCount", "activationStart", "criticalCHRestart", "notRestoredReasons", "confidence"];
-const LONG_FRAME_FIELDS: [&str; 7] = ["renderStart", "styleAndLayoutStart", "blockingDuration", "firstUIEventTimestamp", "scripts", "paintTime", "presentationTime"];
+const LONG_FRAME_FIELDS: [&str; 9] = ["paintTime", "presentationTime", "renderStart", "styleAndLayoutStart", "firstUIEventTimestamp", "blockingDuration", "styleDuration", "layoutDuration", "scripts"];
 pub const SUPPORTED_TYPES: [&str; 13] = ["element", "event", "first-input", "largest-contentful-paint", "layout-shift", "long-animation-frame", "longtask", "mark", "measure", "navigation", "paint", "resource", "visibility-state"];
 
 fn mix(value: u32) -> u32 {
@@ -172,7 +172,14 @@ fn network_fields(transfer: Option<&net::Sent>, start: f64, end: f64, restricted
     ("nextHopProtocol", Field::Text(protocol)),
     ("renderBlockingStatus", Field::Text("non-blocking".into())),
     ("contentType", Field::Text(content_type)),
+    ("contentEncoding", Field::Text(if restricted { String::new() } else { response.and_then(|response| response.header("content-encoding")).unwrap_or("").to_string() })),
     ("workerStart", Field::Num(0.0)),
+    ("workerRouterEvaluationStart", Field::Num(0.0)),
+    ("workerCacheLookupStart", Field::Num(0.0)),
+    ("workerMatchedRouterSource", Field::Text(String::new())),
+    ("workerFinalRouterSource", Field::Text(String::new())),
+    ("workerMatchedSourceType", Field::Text(String::new())),
+    ("workerFinalSourceType", Field::Text(String::new())),
     ("redirectStart", Field::Num(0.0)),
     ("redirectEnd", Field::Num(0.0)),
     ("fetchStart", Field::Num(start)),
@@ -191,7 +198,6 @@ fn network_fields(transfer: Option<&net::Sent>, start: f64, end: f64, restricted
     ("decodedBodySize", Field::Num(if restricted { 0.0 } else { decoded })),
     ("responseStatus", Field::Num(if restricted { 0.0 } else { response.map(|response| response.status as f64).unwrap_or(0.0) })),
     ("serverTiming", if restricted { Field::EmptyList } else { Field::ServerTiming(response.and_then(|response| response.header("server-timing")).map(parse_server_timing).unwrap_or_default()) }),
-    ("contentEncoding", Field::Text(if restricted { String::new() } else { response.and_then(|response| response.header("content-encoding")).unwrap_or("").to_string() })),
   ]
 }
 
@@ -320,7 +326,7 @@ pub fn long_task(start_host_ms: f64, end_host_ms: f64) {
       kind: "long-animation-frame",
       start,
       duration,
-      fields: vec![("renderStart", Field::Num(end)), ("styleAndLayoutStart", Field::Num(end)), ("blockingDuration", Field::Num((duration - 50.0).max(0.0))), ("firstUIEventTimestamp", Field::Num(0.0)), ("scripts", Field::EmptyList), ("paintTime", Field::Num(end + 4.0)), ("presentationTime", Field::Num(end + 4.0))],
+      fields: vec![("paintTime", Field::Num(end + 4.0)), ("presentationTime", Field::Num(end + 4.0)), ("renderStart", Field::Num(end)), ("styleAndLayoutStart", Field::Num(end)), ("firstUIEventTimestamp", Field::Num(0.0)), ("blockingDuration", Field::Num((duration - 50.0).max(0.0))), ("styleDuration", Field::Num((duration * 0.02).min(100.0))), ("layoutDuration", Field::Num((duration * 0.2).min(1000.0))), ("scripts", Field::EmptyList)],
       detail: None,
     };
     timeline(realm, |timeline| timeline.long_frames.push(entry));
@@ -589,6 +595,17 @@ h!(entry_detail(scope, args, rv) {
   Ok(())
 });
 
+fn navigation_id_value(scope: &mut v8::PinScope<'_, '_>) -> f64 {
+  let realm = host::realm_of_context(scope);
+  (realm as f64) + 1.0
+}
+
+h!(entry_navigation_id(scope, args, rv) {
+  let _ = this_entry(scope, args)?;
+  rv.set_double(navigation_id_value(scope));
+  Ok(())
+});
+
 h!(entry_to_json(scope, args, rv) {
   let entry = this_entry(scope, args)?;
   let object = v8::Object::new(scope);
@@ -600,6 +617,9 @@ h!(entry_to_json(scope, args, rv) {
   set_prop(scope, object, "startTime", start);
   let duration = v8::Number::new(scope, entry.duration).into();
   set_prop(scope, object, "duration", duration);
+  let nav_id = navigation_id_value(scope);
+  let navigation_id = v8::Number::new(scope, nav_id).into();
+  set_prop(scope, object, "navigationId", navigation_id);
   let order: Vec<&str> = match entry.kind {
     "navigation" => RESOURCE_FIELDS.iter().chain(NAVIGATION_FIELDS.iter()).copied().collect(),
     "resource" => RESOURCE_FIELDS.to_vec(),
@@ -612,13 +632,6 @@ h!(entry_to_json(scope, args, rv) {
       let value = field_value(scope, value);
       set_prop(scope, object, name, value);
     }
-  }
-  if matches!(entry.kind, "mark" | "measure") {
-    let detail = match entry.detail {
-      Some(detail) => v8::Local::new(scope, &detail),
-      None => v8::null(scope).into(),
-    };
-    set_prop(scope, object, "detail", detail);
   }
   rv.set(object.into());
   Ok(())
@@ -961,6 +974,7 @@ pub fn entries() -> Vec<Entry> {
     ("PerformanceEntry", "entryType", Get, entry_type),
     ("PerformanceEntry", "startTime", Get, entry_start),
     ("PerformanceEntry", "duration", Get, entry_duration),
+    ("PerformanceEntry", "navigationId", Get, entry_navigation_id),
     ("PerformanceEntry", "toJSON", Method, entry_to_json),
     ("PerformanceServerTiming", "name", Get, server_timing_name),
     ("PerformanceServerTiming", "duration", Get, server_timing_duration),
@@ -968,6 +982,8 @@ pub fn entries() -> Vec<Entry> {
     ("PerformanceServerTiming", "toJSON", Method, server_timing_to_json),
     ("PerformanceResourceTiming", "toJSON", Method, entry_to_json),
     ("PerformanceNavigationTiming", "toJSON", Method, entry_to_json),
+    ("PerformancePaintTiming", "toJSON", Method, entry_to_json),
+    ("PerformanceLongAnimationFrameTiming", "toJSON", Method, entry_to_json),
     ("PerformanceMark", "detail", Get, entry_detail),
     ("PerformanceMeasure", "detail", Get, entry_detail),
     ("PerformanceNavigation", "type", Get, navigation_type),

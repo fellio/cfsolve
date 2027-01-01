@@ -225,6 +225,8 @@ pub fn node_of_obj(id: ObjId) -> Option<NodeId> {
   })
 }
 
+fn quota_noop<'s, 'i>(_scope: &mut v8::PinScope<'s, 'i>, _args: v8::FunctionCallbackArguments<'s>, _rv: v8::ReturnValue) {}
+
 pub fn this_node<'s>(scope: &mut v8::PinScope<'s, '_>, args: &v8::FunctionCallbackArguments<'s>) -> Result<NodeId, Throw> {
   let id = this_obj(scope, args)?;
   node_of_obj(id).ok_or_else(|| Throw::Type("Illegal invocation".into()))
@@ -253,6 +255,23 @@ pub fn create_wrapper<'s>(scope: &mut v8::PinScope<'s, '_>, id: ObjId, iface: &s
         let template = bindings::template(scope, iface_id);
         let _ = bindings::interface_object(scope, iface_id);
         template.instance_template(scope).new_instance(scope).expect("instance")
+      }
+      None if iface == "DeprecatedStorageQuota" => {
+        let template = v8::ObjectTemplate::new(scope);
+        template.set_internal_field_count(1);
+        let instance = template.new_instance(scope).expect("instance");
+        let prototype = v8::Object::new(scope);
+        let query = v8::Function::builder(quota_noop).length(2).constructor_behavior(v8::ConstructorBehavior::Throw).build(scope).expect("quota function");
+        let request = v8::Function::builder(quota_noop).length(2).constructor_behavior(v8::ConstructorBehavior::Throw).build(scope).expect("quota function");
+        query.set_name(bindings::v8_str(scope, "queryUsageAndQuota"));
+        request.set_name(bindings::v8_str(scope, "requestQuota"));
+        prototype.define_own_property(scope, bindings::v8_str(scope, "queryUsageAndQuota").into(), query.into(), v8::PropertyAttribute::DONT_ENUM);
+        prototype.define_own_property(scope, bindings::v8_str(scope, "requestQuota").into(), request.into(), v8::PropertyAttribute::DONT_ENUM);
+        let tag_key = v8::Symbol::get_to_string_tag(scope);
+        let tag = bindings::v8_str(scope, iface);
+        prototype.define_own_property(scope, tag_key.into(), tag.into(), v8::PropertyAttribute::DONT_ENUM | v8::PropertyAttribute::READ_ONLY);
+        instance.set_prototype(scope, prototype.into());
+        instance
       }
       None => {
         let template = v8::ObjectTemplate::new(scope);

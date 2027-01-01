@@ -94,8 +94,8 @@ pub fn blocked_page(page: &Page) -> Option<Vendor> {
   Vendor::ALL.into_iter().find(|vendor| vendor.blocked(page))
 }
 
-pub fn of_cookies(cookies: &[(String, String)]) -> Option<Vendor> {
-  Vendor::ALL.into_iter().find(|vendor| vendor.clearance_cookies().iter().any(|wanted| cookies.iter().any(|(name, _)| name == wanted)))
+pub fn of_cookies(cookies: &[crate::outcome::ClearanceCookie]) -> Option<Vendor> {
+  Vendor::ALL.into_iter().find(|vendor| vendor.clearance_cookies().iter().any(|wanted| cookies.iter().any(|cookie| cookie.name == *wanted)))
 }
 
 pub fn all_hosts() -> Vec<String> {

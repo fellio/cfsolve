@@ -1,7 +1,7 @@
 use crate::error::Error;
 use crate::host::{self, RealmKind};
 use crate::impls::interact::Navigated;
-use crate::outcome::{Clearance, Exit, Fingerprint, MachineState, Outcome, Verdict};
+use crate::outcome::{Clearance, ClearanceCookie, Exit, Fingerprint, MachineState, Outcome, Verdict};
 use crate::session::{self, Session};
 use crate::{bindings, drift, geo, identity, impls, machine, net, options::Options, runtime, shape, transport, vendor};
 use std::cell::RefCell;
@@ -36,7 +36,16 @@ pub fn solve(options: &Options) -> Result<Outcome, Error> {
   for proxy in options.proxy.iter().chain(&options.secondary_proxy) {
     transport::check_proxy(proxy).map_err(Error::Proxy)?;
   }
-  let machine = machine::load(options.machine.as_deref());
+  let requested_machine = options.machine.as_deref();
+  let turnstile = options.turnstile || options.widget.is_some();
+  let selected_machine = if turnstile { machine::turnstile_profile(requested_machine) } else { requested_machine.map(std::path::Path::to_path_buf) };
+  if turnstile && requested_machine.is_some_and(machine::profile_is_windows) {
+    match selected_machine.as_deref() {
+      Some(path) => eprintln!("profile fallback: Turnstile does not use Windows profiles; using {}", path.display()),
+      None => eprintln!("profile fallback: Turnstile does not use Windows profiles; using embedded mac profile"),
+    }
+  }
+  let machine = machine::load(selected_machine.as_deref());
   machine::enter(machine);
   let seed = options.seed.unwrap_or_else(drift::profile_seed);
   let country = resolve_country(options)?;
@@ -51,6 +60,11 @@ pub fn solve(options: &Options) -> Result<Outcome, Error> {
   let identity = options.synthetic.then(|| identity::synthesise(seed, options.allow_gpu_swap, zone.as_deref())).flatten();
   session::enter(Session::on_machine(seed, identity, machine, zone));
   let session = session::current();
+  if let Some(language) = impls::navigator::profile().languages.first() {
+    if v8::icu::get_language_tag() != language.as_str() {
+      v8::icu::set_default_locale(language);
+    }
+  }
   if let Some(cancel) = &options.cancel {
     session.set_cancel(cancel.clone());
   }
@@ -375,10 +389,24 @@ fn clearance(url: &str, host_name: &str, jar: &Arc<Mutex<transport::Jar>>) -> Cl
   let profile = transport::profile();
   let request = net::Request { method: "GET".into(), url: url.to_string(), headers: Vec::new(), body: None, context: "page", kind: "document", referrer: None };
   let locked = jar.lock().expect("cookie jar");
+  let cookies = locked.cookies.get(host_name).map(|items| {
+    items.iter().map(|(name, value)| {
+      let scope = locked.scope(host_name, name);
+      ClearanceCookie {
+        name: name.clone(),
+        value: value.clone(),
+        domain: scope.domain,
+        path: scope.path,
+        secure: scope.secure,
+        http_only: scope.http_only,
+        same_site: scope.same_site,
+      }
+    }).collect()
+  }).unwrap_or_default();
   Clearance {
     url: url.to_string(),
     host: host_name.to_string(),
-    cookies: locked.cookies.get(host_name).cloned().unwrap_or_default(),
+    cookies,
     headers: transport::headers_for(&profile, &locked, &request),
     user_agent: profile.user_agent.clone(),
     exit_address: session::current().exit().map(|exit| exit.address),

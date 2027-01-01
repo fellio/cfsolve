@@ -1096,6 +1096,10 @@ h!(get_context_attributes(scope, args, rv) {
   set_prop(scope, object, "colorType", color_type);
   let desynchronized = v8::Boolean::new(scope, false).into();
   set_prop(scope, object, "desynchronized", desynchronized);
+  let tone_mapping = v8::Object::new(scope);
+  let mode = v8_str(scope, "standard").into();
+  set_prop(scope, tone_mapping, "mode", mode);
+  set_prop(scope, object, "toneMapping", tone_mapping.into());
   let frequently = v8::Boolean::new(scope, settings.will_read_frequently).into();
   set_prop(scope, object, "willReadFrequently", frequently);
   rv.set(object.into());

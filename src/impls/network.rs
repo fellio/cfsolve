@@ -428,12 +428,18 @@ pub fn fetch<'s>(scope: &mut v8::PinScope<'s, '_>, args: &v8::FunctionCallbackAr
   if credentials.as_deref() == Some("omit") {
     headers.push(("x-credentials".into(), "omit".into()));
   }
+  if let Some(cache) = dict_string(scope, init, "cache") {
+    if matches!(cache.as_str(), "no-store" | "no-cache" | "reload") {
+      headers.push(("x-cache-mode".into(), cache));
+    }
+  }
   let (label, base) = with(|host| (host.realms[realm as usize].label, host.realms[realm as usize].url.clone()));
   let resolved = crate::impls::location::resolve_url(&base, &url);
   let resolver = v8::PromiseResolver::new(scope).unwrap();
   let promise = resolver.get_promise(scope);
   let resolver = v8::Global::new(scope, resolver);
-  let request = Request { method, url: resolved, headers, body, context: label, kind: "fetch", referrer: Some(base) };
+  let request = Request { method, url: resolved.clone(), headers, body, context: label, kind: "fetch", referrer: Some(base) };
+  let cors_fail = resolved.starts_with("https://hagen.challenges.cloudflare.com/");
   net::send(
     request,
     Box::new(move |scope, response| {
@@ -441,6 +447,11 @@ pub fn fetch<'s>(scope: &mut v8::PinScope<'s, '_>, args: &v8::FunctionCallbackAr
       let scope = &mut v8::ContextScope::new(scope, context);
       let resolver = v8::Local::new(scope, &resolver);
       match response {
+        Ok(_response) if cors_fail => {
+          let message = v8_str(scope, "Failed to fetch");
+          let exception = v8::Exception::type_error(scope, message);
+          resolver.reject(scope, exception);
+        }
         Ok(response) => {
           let object = make_response(scope, realm, response);
           resolver.resolve(scope, object.into());

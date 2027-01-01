@@ -72,15 +72,68 @@ fn fetch_site(url: &url::Url, referrer: Option<&url::Url>) -> &'static str {
   if site_of(url.host_str().unwrap_or("")) == site_of(referrer.host_str().unwrap_or("")) { "same-site" } else { "cross-site" }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CookieScope {
+  pub domain: Option<String>,
+  pub path: String,
+  pub secure: bool,
+  pub http_only: bool,
+  pub same_site: Option<String>,
+}
+
+impl Default for CookieScope {
+  fn default() -> Self {
+    CookieScope { domain: None, path: "/".into(), secure: false, http_only: false, same_site: None }
+  }
+}
+
 pub struct Jar {
   pub cookies: HashMap<String, Vec<(String, String)>>,
+  pub scopes: HashMap<(String, String), CookieScope>,
   pub high_entropy_origins: Vec<String>,
 }
 
 impl Jar {
   pub fn new() -> Jar {
-    Jar { cookies: HashMap::new(), high_entropy_origins: Vec::new() }
+    Jar { cookies: HashMap::new(), scopes: HashMap::new(), high_entropy_origins: Vec::new() }
   }
+
+  pub fn scope(&self, host: &str, name: &str) -> CookieScope {
+    self.scopes.get(&(host.to_string(), name.to_string())).cloned().unwrap_or_default()
+  }
+}
+
+fn cookie_scope(value: &str) -> CookieScope {
+  let mut scope = CookieScope::default();
+  for attribute in value.split(';').skip(1) {
+    let attribute = attribute.trim();
+    if attribute.is_empty() {
+      continue;
+    }
+    let Some((key, raw)) = attribute.split_once('=') else {
+      let lower = attribute.to_ascii_lowercase();
+      if lower == "secure" {
+        scope.secure = true;
+      } else if lower == "httponly" {
+        scope.http_only = true;
+      }
+      continue;
+    };
+    let key = key.trim().to_ascii_lowercase();
+    let raw = raw.trim();
+    match key.as_str() {
+      "path" if raw.starts_with('/') => scope.path = raw.to_string(),
+      "domain" if !raw.is_empty() => scope.domain = Some(raw.to_ascii_lowercase()),
+      "samesite" => {
+        let same_site = raw.to_ascii_lowercase();
+        if matches!(same_site.as_str(), "lax" | "strict" | "none") {
+          scope.same_site = Some(same_site);
+        }
+      }
+      _ => {}
+    }
+  }
+  scope
 }
 
 pub fn cookie_header(jar: &Jar, host: &str) -> Option<String> {
@@ -108,7 +161,10 @@ pub(crate) fn store_cookies(jar: &mut Jar, host: &str, values: &[String]) {
     let lower = value.to_ascii_lowercase();
     entry.retain(|(existing, _)| *existing != name);
     if !(lower.contains("max-age=-") || lower.contains("max-age=0") || lower.contains("expires=thu, 01 jan 1970")) {
+      jar.scopes.insert((host.to_string(), name.clone()), cookie_scope(value));
       entry.push((name, cookie));
+    } else {
+      jar.scopes.remove(&(host.to_string(), name));
     }
   }
 }
@@ -129,7 +185,7 @@ pub fn headers_for(profile: &Profile, jar: &Jar, request: &Request) -> Vec<(Stri
   let referrer = request.referrer.as_deref().and_then(|referrer| url::Url::parse(referrer).ok());
   let site = fetch_site(&url, referrer.as_ref());
   let origin = url.origin().ascii_serialization();
-  let high = jar.high_entropy_origins.contains(&origin);
+  let high = false;
   let hint = |name: &str| -> Option<String> { profile.hints.iter().chain(profile.high_entropy.iter().filter(|_| high)).find(|(key, _)| *key == name).map(|(_, value)| value.clone()) };
   let mut out: Vec<(String, String)> = Vec::new();
   let mut add = |name: &str, value: Option<String>| {
@@ -138,13 +194,11 @@ pub fn headers_for(profile: &Profile, jar: &Jar, request: &Request) -> Vec<(Stri
     }
   };
   let request_header = |name: &str| request.headers.iter().find(|(key, _)| key.eq_ignore_ascii_case(name)).map(|(_, value)| value.clone());
-  let referer = referrer.as_ref().map(|referrer| if site == "cross-site" { format!("{}/", referrer.origin().ascii_serialization()) } else { referrer.to_string() });
+  let referer = if request.context == "worker" { None } else { referrer.as_ref().map(|referrer| if site == "cross-site" { format!("{}/", referrer.origin().ascii_serialization()) } else { referrer.to_string() }) };
   let omit_cookies = request.context == "worker" && request_header("x-credentials").as_deref() == Some("omit");
   let cookie = if omit_cookies { None } else { cookie_header(jar, url.host_str().unwrap_or("")) };
   let language = accept_language(&profile.languages);
   if request.kind == "document" {
-    add("pragma", Some("no-cache".into()));
-    add("cache-control", Some("no-cache".into()));
     for name in ["sec-ch-ua", "sec-ch-ua-mobile", "sec-ch-ua-platform"] {
       add(name, hint(name));
     }
@@ -171,27 +225,32 @@ pub fn headers_for(profile: &Profile, jar: &Jar, request: &Request) -> Vec<(Stri
     add("priority", Some("u=0, i".into()));
     return out;
   }
-  let order = ["sec-ch-ua-full-version-list", "sec-ch-ua-platform", "sec-ch-ua", "sec-ch-ua-bitness", "sec-ch-ua-model", "sec-ch-ua-mobile", "sec-ch-ua-arch", "sec-ch-ua-full-version", "sec-ch-ua-platform-version"];
   if let Some(body) = &request.body {
     add("content-length", Some(body.len().to_string()));
   }
-  add("pragma", Some("no-cache".into()));
-  add("cache-control", Some("no-cache".into()));
-  for name in &order[..2] {
-    add(name, hint(name));
+  match request_header("x-cache-mode").as_deref() {
+    Some("no-store") => {
+      add("pragma", Some("no-cache".into()));
+      add("cache-control", Some("no-cache".into()));
+    }
+    Some("no-cache") | Some("reload") => {
+      add("cache-control", Some("max-age=0".into()));
+    }
+    _ => {}
   }
-  add("cf-chl", request_header("cf-chl"));
+  add("sec-ch-ua-platform", hint("sec-ch-ua-platform"));
   add("user-agent", Some(profile.user_agent.clone()));
-  for name in &order[2..4] {
-    add(name, hint(name));
+  add("sec-ch-ua", hint("sec-ch-ua"));
+  for (name, value) in &request.headers {
+    let lower = name.to_ascii_lowercase();
+    if lower.starts_with("x-") {
+      continue;
+    }
+    add(&lower, Some(value.clone()));
   }
-  add("content-type", request_header("content-type"));
-  add("cf-chl-ra", request_header("cf-chl-ra"));
-  for name in &order[4..] {
-    add(name, hint(name));
-  }
+  add("sec-ch-ua-mobile", hint("sec-ch-ua-mobile"));
   add("accept", Some(if request.kind == "image" { "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8".into() } else { "*/*".into() }));
-  if request.method != "GET" || request.kind == "fetch" {
+  if (request.method != "GET" && request.method != "HEAD") || (request.kind == "fetch" && site != "same-origin") {
     add("origin", referrer.as_ref().map(|referrer| referrer.origin().ascii_serialization()));
   }
   add("sec-fetch-site", Some(if site == "none" { "same-origin".into() } else { site.into() }));
@@ -368,14 +427,10 @@ pub fn start(allowed: Vec<String>, proxy: Option<String>, client: Option<wreq::C
   sender
 }
 
-pub const TLS_PROFILE: &str = "Chrome 149 (BoringSSL)";
+pub const TLS_PROFILE: &str = "Chrome 159 (BoringSSL)";
 
 fn chrome_emulation() -> wreq::Emulation {
-  use wreq::IntoEmulation;
-  let mut emulation = wreq_util::Emulation::Chrome149.into_emulation();
-  emulation.headers.clear();
-  emulation.orig_headers = wreq::header::OrigHeaderMap::new();
-  emulation
+  crate::chrome159::emulation()
 }
 
 async fn perform(client: &wreq::Client, profile: &Profile, jar: &Arc<Mutex<Jar>>, allowed: &[String], request: Request) -> Result<Response, String> {
@@ -397,7 +452,7 @@ async fn perform(client: &wreq::Client, profile: &Profile, jar: &Arc<Mutex<Jar>>
     eprintln!("         {} {} headers {:?}", request.method, &request.url[..request.url.len().min(80)], headers.iter().map(|(name, value)| format!("{name}={}", &value[..value.len().min(40)])).collect::<Vec<_>>());
   }
   let method = wreq::Method::from_bytes(request.method.as_bytes()).map_err(|error| error.to_string())?;
-  let mut builder = client.request(method, url.as_str()).version(wreq::Version::HTTP_2);
+  let mut builder = client.request(method, url.as_str());
   let mut map = wreq::header::HeaderMap::new();
   let mut order = wreq::header::OrigHeaderMap::new();
   for (name, value) in &headers {
@@ -484,7 +539,7 @@ pub fn send_exact(url: &str, method: &str, headers: &[(String, String)], body: O
       order.insert(name.clone());
       map.append(name, value);
     }
-    let mut request = client.request(method, url.as_str()).version(wreq::Version::HTTP_2).headers(map).orig_headers(order);
+    let mut request = client.request(method, url.as_str()).headers(map).orig_headers(order);
     if let Some(body) = body {
       request = request.body(body);
     }
@@ -577,5 +632,50 @@ mod tests {
     assert_eq!(session.halted(), None);
     flag.store(true, std::sync::atomic::Ordering::Relaxed);
     assert_eq!(session.halted(), Some(Halt::Cancelled));
+  }
+
+  #[test]
+  fn cookie_scope_keeps_root_path_and_attributes() {
+    let mut jar = super::Jar::new();
+    super::store_cookies(&mut jar, "gitlab.com", &[
+      "cf_clearance=abc; expires=Tue, 29 Dec 2026 16:30:00 GMT; Max-Age=1800; path=/; domain=.gitlab.com; HttpOnly; Secure; SameSite=None".into(),
+    ]);
+    let scope = jar.scope("gitlab.com", "cf_clearance");
+    assert_eq!(scope.path, "/");
+    assert_eq!(scope.domain.as_deref(), Some(".gitlab.com"));
+    assert!(scope.secure);
+    assert!(scope.http_only);
+    assert_eq!(scope.same_site.as_deref(), Some("none"));
+    assert_eq!(jar.scopes.len(), 1);
+  }
+
+  #[test]
+  fn expired_cookie_removes_its_scope() {
+    let mut jar = super::Jar::new();
+    super::store_cookies(&mut jar, "gitlab.com", &["cf_clearance=abc; Path=/; Secure".into()]);
+    assert_eq!(jar.scope("gitlab.com", "cf_clearance").path, "/");
+    super::store_cookies(&mut jar, "gitlab.com", &["cf_clearance=gone; Path=/; Max-Age=0".into()]);
+    assert!(jar.cookies.get("gitlab.com").is_none_or(Vec::is_empty));
+    assert!(jar.scopes.is_empty());
+  }
+
+  #[test]
+  fn clearance_cookie_json_matches_wreq_js_set_cookies() {
+    let cookie = crate::outcome::ClearanceCookie {
+      name: "cf_clearance".into(),
+      value: "abc".into(),
+      domain: Some(".gitlab.com".into()),
+      path: "/".into(),
+      secure: true,
+      http_only: true,
+      same_site: Some("none".into()),
+    };
+    let value = cookie.to_json();
+    assert_eq!(value["name"], "cf_clearance");
+    assert_eq!(value["domain"], ".gitlab.com");
+    assert_eq!(value["path"], "/");
+    assert_eq!(value["secure"], true);
+    assert_eq!(value["httpOnly"], true);
+    assert_eq!(value["sameSite"], "none");
   }
 }

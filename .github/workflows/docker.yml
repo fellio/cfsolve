@@ -1,0 +1,85 @@
+name: docker
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  base:
+    name: base-${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build base image
+        run: docker build --target base -t cfsolve-base:${{ matrix.arch }} .
+
+      - name: Save base image
+        run: docker save cfsolve-base:${{ matrix.arch }} | gzip -1 > cfsolve-base-${{ matrix.arch }}.tar.gz
+
+      # archive: false uploads the file as is (no .zip wrapper); the artifact is named after the file.
+      - uses: actions/upload-artifact@v7
+        with:
+          archive: false
+          path: cfsolve-base-${{ matrix.arch }}.tar.gz
+          if-no-files-found: error
+
+  profile:
+    name: image-${{ matrix.profile }}-${{ matrix.arch }}
+    needs: base
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [mac, win, linux]
+        arch: [amd64, arm64]
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: cfsolve-base-${{ matrix.arch }}.tar.gz
+
+      - name: Load base image
+        run: docker load -i cfsolve-base-${{ matrix.arch }}.tar.gz
+
+      - name: Build profile image
+        run: |
+          docker build \
+            -f Dockerfile.profile \
+            --build-arg BASE_IMAGE=cfsolve-base:${{ matrix.arch }} \
+            --build-arg PROFILE=${{ matrix.profile }} \
+            -t cfsolve:${{ matrix.profile }} \
+            .
+
+      - name: Save profile image
+        run: |
+          docker save cfsolve:${{ matrix.profile }} \
+            | gzip -1 > cfsolve-docker-${{ matrix.profile }}-${{ matrix.arch }}.tar.gz
+
+      - uses: actions/upload-artifact@v7
+        with:
+          archive: false
+          path: cfsolve-docker-${{ matrix.profile }}-${{ matrix.arch }}.tar.gz
+          if-no-files-found: error

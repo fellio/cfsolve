@@ -4,10 +4,12 @@
 //! number of simultaneous solves with `CF_CONCURRENCY`.
 
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use cfsolve::{solve, solve_many, Options, Outcome, TurnstileWidget, Verdict};
+use cfsolve::{solve, Options, Outcome, TurnstileWidget, Verdict};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -15,8 +17,8 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Semaphore;
 
 const MAX_BODY: usize = 1 << 20;
-const MAX_JOBS: usize = 64;
 const MAX_WAIT_SECONDS: f64 = 300.0;
+const DEFAULT_QUEUE_LIMIT: usize = 100;
 const READ_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Deserialize)]
@@ -48,14 +50,73 @@ struct SolveRequest {
   cdata: Option<String>,
 }
 
-#[derive(Deserialize)]
-struct BatchRequest {
-  jobs: Vec<SolveRequest>,
-  #[serde(default)]
-  concurrency: Option<usize>,
+fn default_true() -> bool { true }
+
+static RANDOM_FALLBACK: AtomicUsize = AtomicUsize::new(0);
+
+fn profile_candidates(turnstile: bool) -> Vec<PathBuf> {
+  let mut roots = Vec::new();
+  if let Ok(root) = std::env::var("CF_PROFILES_DIR") {
+    let root = root.trim();
+    if !root.is_empty() {
+      roots.push(PathBuf::from(root));
+    }
+  }
+  roots.push(PathBuf::from("profiles"));
+  if let Ok(executable) = std::env::current_exe() {
+    let mut directory = executable.parent();
+    while let Some(path) = directory {
+      roots.push(path.join("profiles"));
+      directory = path.parent();
+    }
+  }
+
+  let mut candidates = Vec::new();
+  for root in roots {
+    for name in ["mac", "win", "linux", "android-vivo-x200s", "android-oneplus-pjd110"] {
+      let path = root.join(name);
+      if path.is_dir() && !(turnstile && cfsolve::profile_is_windows(&path)) {
+        let path = path.canonicalize().unwrap_or(path);
+        if !candidates.contains(&path) {
+          candidates.push(path);
+        }
+      }
+    }
+  }
+  candidates
 }
 
-fn default_true() -> bool { true }
+fn random_profile(turnstile: bool) -> Option<PathBuf> {
+  let candidates = profile_candidates(turnstile);
+  if candidates.is_empty() {
+    return None;
+  }
+  let mut bytes = [0u8; 8];
+  let index = if getrandom::fill(&mut bytes).is_ok() {
+    u64::from_le_bytes(bytes) as usize % candidates.len()
+  } else {
+    RANDOM_FALLBACK.fetch_add(1, Ordering::Relaxed) % candidates.len()
+  };
+  candidates.into_iter().nth(index)
+}
+
+fn selected_profile(turnstile: bool) -> Option<PathBuf> {
+  let selected = if let Ok(machine) = std::env::var("CF_MACHINE") {
+    let machine = machine.trim();
+    if !machine.is_empty() {
+      Some(PathBuf::from(machine))
+    } else {
+      random_profile(turnstile)
+    }
+  } else {
+    random_profile(turnstile)
+  };
+  if turnstile {
+    cfsolve::turnstile_profile(selected.as_deref())
+  } else {
+    selected
+  }
+}
 
 fn options(request: &SolveRequest) -> Options {
   let mut options = Options::new(request.url.clone());
@@ -68,6 +129,8 @@ fn options(request: &SolveRequest) -> Options {
   options.seed = request.seed;
   options.synthetic = request.synthetic;
   options.stop_at_clearance = request.clearance_only;
+  let turnstile = request.turnstile || request.sitekey.is_some();
+  options.machine = selected_profile(turnstile);
   if let Some(sitekey) = &request.sitekey {
     let mut widget = TurnstileWidget::new(sitekey.clone());
     if let Some(action) = &request.action {
@@ -107,7 +170,7 @@ fn outcome_json(outcome: &Outcome, include_body: bool) -> Value {
     "elapsed_ms": (outcome.elapsed.as_secs_f64() * 1000.0).round() as u64,
     "url": clearance.url,
     "host": clearance.host,
-    "cookies": clearance.cookies.iter().map(|(name, value)| json!({"name": name, "value": value})).collect::<Vec<_>>(),
+    "cookies": clearance.cookies.iter().map(|cookie| cookie.to_json()).collect::<Vec<_>>(),
     "cookie_header": clearance.cookie_header(),
     "headers": clearance.headers.iter().map(|(name, value)| json!([name, value])).collect::<Vec<_>>(),
     "user_agent": clearance.user_agent,
@@ -202,7 +265,30 @@ async fn respond(stream: &mut TcpStream, status: u16, value: &Value) -> std::io:
   stream.shutdown().await
 }
 
-async fn handle(mut stream: TcpStream, permits: Arc<Semaphore>) {
+struct QueueSlot {
+  pending: Arc<AtomicUsize>,
+}
+
+impl Drop for QueueSlot {
+  fn drop(&mut self) {
+    self.pending.fetch_sub(1, Ordering::AcqRel);
+  }
+}
+
+fn reserve_queue_slot(pending: &Arc<AtomicUsize>, limit: usize) -> Option<QueueSlot> {
+  let mut current = pending.load(Ordering::Relaxed);
+  loop {
+    if current >= limit {
+      return None;
+    }
+    match pending.compare_exchange_weak(current, current + 1, Ordering::AcqRel, Ordering::Relaxed) {
+      Ok(_) => return Some(QueueSlot { pending: pending.clone() }),
+      Err(next) => current = next,
+    }
+  }
+}
+
+async fn handle(mut stream: TcpStream, permits: Arc<Semaphore>, queued: Arc<AtomicUsize>, queue_limit: usize) {
   let request = match tokio::time::timeout(READ_TIMEOUT, read_request(&mut stream)).await {
     Ok(Ok(request)) => request,
     Ok(Err(error)) => {
@@ -220,72 +306,43 @@ async fn handle(mut stream: TcpStream, permits: Arc<Semaphore>) {
     return;
   }
   if method != "POST" {
-    let _ = respond(&mut stream, 405, &error_json("use POST /solve or POST /solve-many")).await;
+    let _ = respond(&mut stream, 405, &error_json("use POST /solve")).await;
     return;
   }
-  if path != "/solve" && path != "/solve-many" {
+  if path != "/solve" {
     let _ = respond(&mut stream, 404, &error_json("unknown endpoint")).await;
     return;
   }
-  let result = if path == "/solve" {
-    let permit = match permits.clone().try_acquire_owned() {
-      Ok(permit) => permit,
-      Err(_) => {
-        let _ = respond(&mut stream, 429, &error_json("solve concurrency limit reached")).await;
+  let permit = match permits.clone().try_acquire_owned() {
+    Ok(permit) => permit,
+    Err(_) => {
+      let Some(slot) = reserve_queue_slot(&queued, queue_limit) else {
+        let _ = respond(&mut stream, 429, &error_json("solve queue limit reached")).await;
         return;
-      }
-    };
-    match serde_json::from_str::<SolveRequest>(&body) {
-      Ok(request) => {
-        let include_body = request.include_body;
-        let options = options(&request);
-        tokio::task::spawn_blocking(move || {
-          let _permit = permit;
-          solve(&options).map(|outcome| outcome_json(&outcome, include_body)).map_err(error_json)
-        })
-        .await
-        .unwrap_or_else(|error| Err(error_json(error)))
-      }
-      Err(error) => Err(error_json(error)),
-    }
-  } else {
-    match serde_json::from_str::<BatchRequest>(&body) {
-      Ok(request) if request.jobs.is_empty() => Ok(json!({"ok": true, "results": []})),
-      Ok(request) if request.jobs.len() > MAX_JOBS => Err(error_json(format!("too many jobs (max {MAX_JOBS})"))),
-      Ok(request) => {
-        let wanted = request.concurrency.unwrap_or_else(|| request.jobs.len().min(4)).max(1).min(request.jobs.len());
-        let mut batch = Vec::with_capacity(wanted);
-        while batch.len() < wanted {
-          match permits.clone().try_acquire_owned() {
-            Ok(permit) => batch.push(permit),
-            Err(_) => break,
-          }
-        }
-        if batch.is_empty() {
-          let _ = respond(&mut stream, 429, &error_json("solve concurrency limit reached")).await;
+      };
+      let permit = permits.clone().acquire_owned().await;
+      drop(slot);
+      match permit {
+        Ok(permit) => permit,
+        Err(_) => {
+          let _ = respond(&mut stream, 500, &error_json("solve semaphore closed")).await;
           return;
         }
-        let concurrency = batch.len();
-        let jobs = request.jobs.iter().map(options).collect::<Vec<_>>();
-        let bodies = request.jobs.iter().map(|job| job.include_body).collect::<Vec<_>>();
-        tokio::task::spawn_blocking(move || {
-          let _batch = batch;
-          let results = solve_many(jobs, concurrency);
-          let values = results
-            .into_iter()
-            .zip(bodies)
-            .map(|(result, include_body)| match result {
-              Ok(outcome) => outcome_json(&outcome, include_body),
-              Err(error) => error_json(error),
-            })
-            .collect::<Vec<_>>();
-          Ok(json!({"ok": true, "results": values}))
-        })
-        .await
-        .unwrap_or_else(|error| Err(error_json(error)))
       }
-      Err(error) => Err(error_json(error)),
     }
+  };
+  let result = match serde_json::from_str::<SolveRequest>(&body) {
+    Ok(request) => {
+      let include_body = request.include_body;
+      let options = options(&request);
+      tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        solve(&options).map(|outcome| outcome_json(&outcome, include_body)).map_err(error_json)
+      })
+      .await
+      .unwrap_or_else(|error| Err(error_json(error)))
+    }
+    Err(error) => Err(error_json(error)),
   };
   let response = match result {
     Ok(value) => value,
@@ -304,12 +361,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     .ok()
     .and_then(|value| value.parse::<usize>().ok())
     .unwrap_or_else(|| std::thread::available_parallelism().map(|value| value.get()).unwrap_or(2));
+  let queue_limit = std::env::var("CF_QUEUE")
+    .ok()
+    .and_then(|value| value.parse::<usize>().ok())
+    .unwrap_or(DEFAULT_QUEUE_LIMIT);
   let permits = Arc::new(Semaphore::new(concurrency.max(1)));
+  let queued = Arc::new(AtomicUsize::new(0));
   let listener = TcpListener::bind(address).await?;
-  eprintln!("cfsolve server listening on {address} concurrency={concurrency}");
+  eprintln!("cfsolve server listening on {address} concurrency={} queue={queue_limit}", concurrency.max(1));
   loop {
     let (stream, _) = listener.accept().await?;
     let permits = permits.clone();
-    tokio::spawn(async move { handle(stream, permits).await });
+    let queued = queued.clone();
+    tokio::spawn(async move { handle(stream, permits, queued, queue_limit).await });
   }
 }

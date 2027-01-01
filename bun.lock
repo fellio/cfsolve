@@ -1,0 +1,15 @@
+{
+  "lockfileVersion": 2,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "cfsolve-v8-tools",
+      "dependencies": {
+        "user-agents": "2.1.289",
+      },
+    },
+  },
+  "packages": {
+    "user-agents": ["user-agents@2.1.289", "", {}, "sha512-6ZuAKIHz3oJpLp6KsDKarZsFigdblCG23TuCVJapmSnCX11kYGuoE3sQBbUir9USGmdRhs8ZKhvJiz88yf72gw=="],
+  }
+}

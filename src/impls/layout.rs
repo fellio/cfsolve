@@ -114,9 +114,48 @@ fn inline_style_value(dom: &Dom, node: NodeId, property: &str) -> Option<String>
   })
 }
 
+fn synthetic_page_box(dom: &Dom, node: NodeId, viewport_width: f64) -> Option<[f64; 4]> {
+  let document = dom.shadow_including_root(node);
+  let html = dom.document_element(document)?;
+  if !dom.is_inclusive_ancestor(html, node) {
+    return None;
+  }
+  let body = dom.body(document)?;
+  let body_children = dom.element_children(body);
+  if body_children.len() != 1 || !dom.node(body_children[0]).is_html("form") {
+    return None;
+  }
+  let form = body_children[0];
+  let form_children = dom.element_children(form);
+  let widget = form_children.iter().copied().find(|child| dom.node(*child).is_html("div") && dom.class_names(*child).iter().any(|class| class == "cf-turnstile"))?;
+  if form_children.len() != 2 || !form_children.iter().all(|child| *child == widget || dom.node(*child).is_html("button")) {
+    return None;
+  }
+  let width = (viewport_width - 16.0).max(0.0);
+  if node == html {
+    return Some([0.0, 0.0, viewport_width, 106.0]);
+  }
+  if node == body || node == form {
+    return Some([8.0, 8.0, width, 90.0]);
+  }
+  if node == widget || (dom.node(node).is_html("div") && dom.is_inclusive_ancestor(widget, node)) {
+    return Some([8.0, 8.0, width, 69.0]);
+  }
+  if dom.node(node).is_html("iframe") && dom.attr(node, "id").is_some_and(|id| id.starts_with("cf-chl-widget-")) {
+    return Some([8.0, 8.0, WIDGET_FRAME.0, WIDGET_FRAME.1]);
+  }
+  None
+}
+
 fn widget_box(dom: &Dom, node: NodeId, viewport_width: f64) -> Option<[f64; 4]> {
   if !dom.is_connected(node) {
     return None;
+  }
+  if let Some(rect) = synthetic_page_box(dom, node, viewport_width) {
+    return Some(rect);
+  }
+  if dom.node(node).is_html("iframe") && dom.attr(node, "id").is_some_and(|id| id.starts_with("cf-chl-widget-")) {
+    return Some([8.0, 8.0, WIDGET_FRAME.0, WIDGET_FRAME.1]);
   }
   let wrapper_left = (viewport_width - CONTENT_COLUMN_WIDTH) / 2.0;
   let local = dom.local_name(node);
@@ -150,6 +189,43 @@ const CONTROL_MARK: [f64; 4] = [9.0, 20.5, 24.0, 24.0];
 const CONTROL_TEXT: [f64; 4] = [41.0, 24.25, 136.1171875, 16.5];
 const PLAIN_CONTROL: [f64; 4] = [12.0, 11.0, 13.0, 13.0];
 
+fn control_constant(key: &str, fallback: [f64; 4]) -> [f64; 4] {
+  crate::machine::value("controlLayout")
+    .and_then(|layout| layout.get(key))
+    .and_then(|value| value.as_array())
+    .filter(|values| values.len() == 4)
+    .and_then(|values| {
+      let mut out = [0.0; 4];
+      for (index, value) in values.iter().enumerate() {
+        out[index] = value.as_f64()?;
+      }
+      Some(out)
+    })
+    .unwrap_or(fallback)
+}
+
+fn span_box(node: NodeId) -> Option<[f64; 4]> {
+  dom(|dom| {
+    if !dom.node(node).is_html("span") || inline_style_value(dom, node, "display").as_deref() != Some("inline-block") {
+      return None;
+    }
+    if inline_style_value(dom, node, "width").as_deref() != Some("fit-content") {
+      return None;
+    }
+    let family = inline_style_value(dom, node, "font-family").unwrap_or_else(|| "monospace".to_string());
+    let size = pixels(inline_style_value(dom, node, "font-size").as_deref()).unwrap_or(16.0);
+    let text = dom.child_text(node);
+    if text.is_empty() {
+      return None;
+    }
+    let width = crate::impls::text_metrics::text_width(&format!("{size}px {family}"), &text)?;
+    let parent = dom.parent_element(node)?;
+    let index = dom.element_children(parent).iter().position(|id| *id == node).unwrap_or(0);
+    let y = 2.0 + (index % 2) as f64 * 19.0;
+    Some([-10000.0, y, width, size])
+  })
+}
+
 fn control_box(node: NodeId) -> Option<[f64; 4]> {
   let is_control = |dom: &Dom, id: NodeId| dom.node(id).is_html("input") && dom.attr(id, "type").is_some_and(|kind| kind.eq_ignore_ascii_case("checkbox"));
   let (input, is_input, index) = dom(|dom| {
@@ -162,12 +238,12 @@ fn control_box(node: NodeId) -> Option<[f64; 4]> {
     Some((input, false, children.iter().position(|child| *child == node).unwrap_or(0)))
   })?;
   if crate::impls::css_values::property_value(&crate::impls::css_values::computed(input, None), "position") != "absolute" {
-    return is_input.then_some(PLAIN_CONTROL);
+    return is_input.then_some(control_constant("plain", PLAIN_CONTROL));
   }
   Some(match index {
-    1 => CONTROL_MARK,
-    2 => CONTROL_TEXT,
-    _ => CONTROL,
+    1 => control_constant("mark", CONTROL_MARK),
+    2 => control_constant("text", CONTROL_TEXT),
+    _ => control_constant("control", CONTROL),
   })
 }
 
@@ -183,10 +259,21 @@ pub fn rect_of(node: NodeId) -> (f64, f64, f64, f64) {
       return (rect[0], rect[1], rect[2], rect[3]);
     }
   }
-  if realm.is_some_and(|realm| with(|host| host.realms[realm as usize].kind == crate::host::RealmKind::Frame)) {
+  if let Some(realm) = realm.filter(|realm| with(|host| host.realms[*realm as usize].kind == crate::host::RealmKind::Frame)) {
+    let root_box = dom(|dom| {
+      let document = dom.node(node).doc;
+      (Some(node) == dom.document_element(document) || Some(node) == dom.body(document)).then_some(())
+    });
+    if root_box.is_some() {
+      let metrics = crate::impls::window::metrics(realm);
+      return (0.0, 0.0, metrics.inner_width, metrics.inner_height);
+    }
     if let Some(rect) = control_box(node) {
       return (rect[0], rect[1], rect[2], rect[3]);
     }
+  }
+  if let Some(rect) = span_box(node) {
+    return (rect[0], rect[1], rect[2], rect[3]);
   }
   match recorded_box(node) {
     Some(rect) => (rect[0], rect[1], rect[2], rect[3]),

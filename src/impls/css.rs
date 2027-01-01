@@ -391,6 +391,9 @@ pub fn length(id: ObjId) -> Option<u32> {
   if let Some(children) = host::data_ref::<RuleList, _>(id, rule_children) {
     return Some(children.len() as u32);
   }
+  if is_computed(id) {
+    return Some(crate::impls::css_values::computed_property_names().len() as u32);
+  }
   if let Some(items) = decl_of(id) {
     return Some(items.items.len() as u32);
   }

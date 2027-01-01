@@ -73,11 +73,41 @@ impl fmt::Display for MachineState {
   }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClearanceCookie {
+  pub name: String,
+  pub value: String,
+  pub domain: Option<String>,
+  pub path: String,
+  pub secure: bool,
+  pub http_only: bool,
+  pub same_site: Option<String>,
+}
+
+impl ClearanceCookie {
+  pub fn to_json(&self) -> serde_json::Value {
+    let mut value = serde_json::json!({
+      "name": self.name,
+      "value": self.value,
+      "path": self.path,
+      "secure": self.secure,
+      "httpOnly": self.http_only,
+    });
+    if let Some(domain) = &self.domain {
+      value["domain"] = serde_json::json!(domain);
+    }
+    if let Some(same_site) = &self.same_site {
+      value["sameSite"] = serde_json::json!(same_site);
+    }
+    value
+  }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Clearance {
   pub url: String,
   pub host: String,
-  pub cookies: Vec<(String, String)>,
+  pub cookies: Vec<ClearanceCookie>,
   pub headers: Vec<(String, String)>,
   pub user_agent: String,
   pub exit_address: Option<String>,
@@ -85,11 +115,11 @@ pub struct Clearance {
 
 impl Clearance {
   pub fn cookie(&self, name: &str) -> Option<&str> {
-    self.cookies.iter().find(|(key, _)| key == name).map(|(_, value)| value.as_str())
+    self.cookies.iter().find(|cookie| cookie.name == name).map(|cookie| cookie.value.as_str())
   }
 
   pub fn cookie_header(&self) -> Option<String> {
-    (!self.cookies.is_empty()).then(|| self.cookies.iter().map(|(name, value)| format!("{name}={value}")).collect::<Vec<_>>().join("; "))
+    (!self.cookies.is_empty()).then(|| self.cookies.iter().map(|cookie| format!("{}={}", cookie.name, cookie.value)).collect::<Vec<_>>().join("; "))
   }
 
   pub fn header(&self, name: &str) -> Option<&str> {

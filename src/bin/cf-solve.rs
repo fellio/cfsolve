@@ -175,7 +175,7 @@ fn outcome_json(outcome: &Outcome) -> serde_json::Value {
     "body": outcome.body,
     "response_headers": outcome.response_headers.iter().map(|(name, value)| serde_json::json!([name, value])).collect::<Vec<_>>(),
     "host": clearance.host,
-    "cookies": clearance.cookies.iter().map(|(name, value)| serde_json::json!({ "name": name, "value": value })).collect::<Vec<_>>(),
+    "cookies": clearance.cookies.iter().map(|cookie| cookie.to_json()).collect::<Vec<_>>(),
     "cookie_header": clearance.cookie_header(),
     "headers": clearance.headers.iter().map(|(name, value)| serde_json::json!([name, value])).collect::<Vec<_>>(),
     "user_agent": clearance.user_agent,
@@ -204,7 +204,7 @@ fn report(outcome: &Outcome) {
   if let Some(exit) = &outcome.exit {
     eprintln!("summary exit {exit}");
   }
-  let names: Vec<&str> = outcome.clearance.cookies.iter().map(|(name, _)| name.as_str()).collect();
+  let names: Vec<&str> = outcome.clearance.cookies.iter().map(|cookie| cookie.name.as_str()).collect();
   if !names.is_empty() {
     eprintln!("summary cookies {}", names.join(", "));
   }

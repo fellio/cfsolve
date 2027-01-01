@@ -30,12 +30,16 @@ Key files:
 | `src/impls/scripts.rs` | Script loading/execution, `CF_DUMP_SCRIPTS`. |
 | `src/impls/pow.rs`, `worker_thread.rs`, `worker.rs` | Proof-of-work and Web Workers. |
 | `profiles/mac/` | Recorded macOS Chrome 159 profile: `profile.json` (UA, screen, window, languages), `user-agent-data.json`, `machine.json` (time zone, GPU, device limits, window position), `realm-shape.json` (global names), `canvas-chrome-158-linux.json` (font widths), `computed-style-chrome-158.json`, etc. |
+| `profiles/win/`, `profiles/linux/` | Generated from `profiles/mac` by `scripts/gen-profile.ts` (`bun run gen-profile`): platform-visible fields (UA-CH, platform, hardware, screen/window, GPU identity, voices) are overridden, deep recordings (fonts, canvas, audio, WebRTC, shape) stay from the Mac profile. `profiles/win` is a hybrid workaround: it keeps `Win32`/Windows UA-CH/NVIDIA WebGPU/Microsoft voices but uses the recorded macOS UA and Apple Metal WebGL strings, and its canvas/font deep recordings remain macOS. The solver's earlier Windows-UA profile failed Turnstile with `600010`; a real Windows Chrome capture passes Turnstile, and matching canvas/WebGL/fonts to Windows in review testing still failed with the remaining DOM layout probe mismatch. The hybrid passes because the macOS UA, Apple WebGL, and Mac canvas/fonts stay mutually consistent. `profiles/linux` and `profiles/win` work for Turnstile and IUAM. |
 | `data/chrome-shape.json` | Recorded interface shapes (prototypes, property order, descriptors). |
 | `tools/` | Analysis tools: `fo_decrypt.py`, `fo_diff.py`, `cdp-capture.py`. |
-| `src/bin/cf-server.rs` | Parallel HTTP server (`GET /health`, `POST /solve`, `POST /solve-many`); `CF_LISTEN`, `CF_CONCURRENCY`; see `docs/parallel-server.md`. |
+| `src/bin/cf-server.rs` | Parallel HTTP server (`GET /health`, `POST /solve`); `CF_LISTEN`, `CF_CONCURRENCY`, `CF_MACHINE`; see `docs/parallel-server.md`. |
+| `Dockerfile` | Distroless nonroot server image; builds one `base` per arch and a `profile` stage (`PROFILE=mac|win|linux`). |
+| `Dockerfile.profile` | Tiny profile layer (`FROM cfsolve-base`) used by CI to avoid recompiling per profile. |
+| `.github/workflows/docker.yml` | Builds `base` once per arch, then profile images, and uploads `cfsolve-docker-<profile>-<arch>.tar.gz` artifacts without a zip wrapper (`archive: false`). |
 | `src/bin/cf-sites.rs`, `cf-request.rs`, `cf-fetch.rs` | Site suite runner and HTTP utilities. |
 | `.github/workflows/monitor.yml` | 5-hourly monitor: solves Turnstile (sitekey + page) and IUAM pages, uploads dumps, opens/updates a `monitor` issue on failure. |
-| `.github/workflows/build.yml` | Cross-platform artifacts (`cf-solve`, `cf-server`) for macOS (arm64 + `macos-15-intel`), Windows and Linux. |
+| `.github/workflows/build.yml` | Cross-platform artifacts (`cf-solve`, `cf-server`) for macOS (`macos-26-intel` + `xcode-27` arm64), Windows and Linux. |
 | `.github/workflows/release.yml` | Tagged release artifacts. |
 
 ## 2. Golden rules
@@ -448,19 +452,18 @@ CF_LISTEN=127.0.0.1:8080 CF_CONCURRENCY=4 ./target/release/cf-server
 curl -s http://127.0.0.1:8080/health
 curl -s -X POST http://127.0.0.1:8080/solve -d '{"url":"https://tools.ozeu.net/","wait":40}'
 curl -s -X POST http://127.0.0.1:8080/solve -d '{"url":"https://dashboard.nonecap.com/signup","sitekey":"0x4AAAAAADkESu5VN02iaX-3","wait":40}'
-curl -s -X POST http://127.0.0.1:8080/solve-many -d '{"jobs":[{"url":"https://tools.ozeu.net/"}],"concurrency":2}'
 ```
 
-- `CF_CONCURRENCY` caps simultaneous solves; each `/solve` takes one permit and each `/solve-many`
-  takes one permit per concurrent job (up to its `concurrency`). When no permit is free the server
-  answers `429`.
+- `CF_CONCURRENCY` caps simultaneous solves; each `/solve` takes one permit (default:
+  `available_parallelism`, so 2–3 on a small VPS). Requests without a permit wait in a bounded queue
+  (`CF_QUEUE`, default 100); only when that queue is full does the server answer `429`.
 - Request fields: `url`, `wait` (1–300 s), `clearance_only` (default true), `proxy`,
   `secondary_proxy`, `country`, `seed`, `synthetic`, `include_body`, `turnstile`, `sitekey`,
-  `action`, `cdata`. Batches accept at most 64 jobs.
+  `action`, `cdata`.
 - The server fetches arbitrary URLs and runs challenge JavaScript: bind it to loopback behind an
   authenticated proxy, never expose it as an open proxy.
-- When changing the server, rebuild it and re-run the four curl calls above (health, IUAM solve,
-  Turnstile solve, batch) plus a `429` check with `CF_CONCURRENCY=1` and two parallel requests.
+- When changing the server, rebuild it and re-run the three curl calls above (health, IUAM solve,
+  Turnstile solve) plus a `429` check with `CF_CONCURRENCY=1` and two parallel requests.
 
 ## 6. Adding a missing DOM API (page mode)
 
@@ -531,6 +534,8 @@ cargo build --release --bin cf-solve --bin cf-server
 | `CF_USER_AGENT=<ua>` | Override the user agent. |
 | `CF_WEBDRIVER=1` | Set `navigator.webdriver = true`. |
 | `CF_PUBLIC_ADDRESS=<ip>` | Override the reported public address. |
+| `CF_MACHINE=<dir>` | Server fixed profile directory applied to every solve (Docker images set this). When unset, each solve randomly picks an available `profiles/{mac,win,linux}`. |
+| `CF_PROFILES_DIR=<dir>` | Root directory containing `mac/`, `win/`, `linux/` profiles for unset `CF_MACHINE` random selection. |
 | `CF_HEAP_MB=<n>` | V8 heap limit per isolate (default 512). |
 | `CF_NET_THREADS=<n>` | Transport worker threads. |
 | `CF_NATIVE_POW=0` / `CF_POW_RATE=<n>` | Proof-of-work tuning. |
@@ -558,7 +563,8 @@ cargo build --release --bin cf-solve
   `passed without checkbox`).
 - No `script error` lines in the log.
 - Parallel server: `cargo build --release --bin cf-server`, then check `/health`, `/solve` (IUAM
-  and Turnstile `sitekey`), `/solve-many`, and `429` when `CF_CONCURRENCY` is saturated.
+  and Turnstile `sitekey`), queueing with `CF_CONCURRENCY=1 CF_QUEUE=1`, and `429` when that queue
+  is saturated.
 - IUAM / Managed Challenge pages:
   ```sh
   ./target/release/cf-solve https://tools.ozeu.net/ --wait 40 --json

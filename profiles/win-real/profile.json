@@ -1,0 +1,26 @@
+{
+  "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+  "platform": "Win32",
+  "languages": [
+    "en-US",
+    "en"
+  ],
+  "hardwareConcurrency": 4,
+  "deviceMemory": 16,
+  "screen": {
+    "width": 1024,
+    "height": 768,
+    "availWidth": 1024,
+    "availHeight": 720,
+    "colorDepth": 24,
+    "availLeft": 0,
+    "availTop": 0
+  },
+  "window": {
+    "innerWidth": 1028,
+    "innerHeight": 637,
+    "outerWidth": 1044,
+    "outerHeight": 788,
+    "devicePixelRatio": 1
+  }
+}

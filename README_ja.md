@@ -48,6 +48,33 @@ cargo build --release --bin cf-solve
 
 リリースビルドは fat LTO のため、初回は数分、差分ビルドは 1〜2 分です。
 
+## ランダム UA プロファイル
+
+同梱の `profiles/mac` は記録済みの Chrome 159 プロファイルです。ランダムなデスクトップ Chrome 159 の
+ユーザーエージェントと、対応する `profile.json` / `user-agent-data.json` / `navigator.json` を生成できます：
+
+```sh
+bun install
+bun scripts/gen-profile.ts --platform win --out profiles/win
+bun scripts/gen-profile.ts --platform linux --out profiles/linux
+bun scripts/gen-profile.ts                 # ランダムなプラットフォーム → profiles/generated/<platform>
+```
+
+`user-agents` は生成時のみ使用します。実行ごとに `profiles/mac` の全ファイルをコピーし、プラットフォームに
+見えるフィールド（UA / UA-CH、`navigator.platform`、ハードウェア、スクリーン / ウィンドウ、GPU / WebGL の
+識別情報、音声、ウィンドウ位置）を上書きします。合成できない詳細な記録（フォント、canvas、audio、WebRTC、
+shape データ）は記録済み Mac プロファイルのままです。同梱の `profiles/win` と `profiles/linux` はこの方法で
+生成したものです。生成したディレクトリは `cf-solve --machine profiles/win` で使います。
+
+`profiles/mac`、`profiles/linux`、`profiles/win` は Turnstile と IUAM の両方で使えます。`profiles/win` は
+ハイブリッドな回避策です。`navigator.platform: Win32`、Windows UA-CH、NVIDIA WebGPU の識別情報、
+Microsoft の音声は残しつつ、記録済みの macOS UA と Apple Metal WebGL 文字列を使い、canvas/フォントの
+詳細記録も macOS のままです。以前の Windows UA プロファイルは対話型チャレンジ後に `600010` で拒否されました。
+実 Windows Chrome のキャプチャは Turnstile を通過しますが、レビュー検証で canvas/WebGL/フォントを Windows の
+値に合わせてもなお失敗し、残った決定的な差異は DOM レイアウトプローブでした。このハイブリッドが通るのは、
+macOS UA・Apple WebGL・Mac の canvas/フォントが互いに整合しているためです。生成器も `--platform win` で
+同じハイブリッドを生成します。
+
 ## クイックスタート
 
 ```sh
@@ -130,10 +157,12 @@ CF_LISTEN=127.0.0.1:8080 CF_CONCURRENCY=4 ./target/release/cf-server
 - `GET /health` → `{ "ok": true, "solver": "cfsolve-v8" }`
 - `POST /solve` — `{ "url": "https://...", "wait": 40, "clearance_only": true }`
   （ウィジェットは `"turnstile": true`、または `"sitekey": "0x..."` + 任意で `action` / `cdata`）
-- `POST /solve-many` — `{ "jobs": [{ "url": "..." }], "concurrency": 2 }`（最大 64 ジョブ）
 
 レスポンスには `cookies` / `cookie_header` / `headers` / `user_agent` / `elapsed_ms` / `exit`
-（ウィジェットは `turnstile`）が含まれます。後続リクエストには同じヘッダと出口 IP を使ってください。
+（ウィジェットは `turnstile`）が含まれます。各 Cookie には `path` / `secure` / `httpOnly`（任意で
+`domain` / `sameSite`）も含まれるので、wreq-js ではソルブごとに新しいセッションを作り
+`session.setCookies(cookies, origin)` で復元してください。後続リクエストには Cookie 以外の同じヘッダと
+同じ出口 IP を使ってください。詳細は [docs/parallel-server.md](docs/parallel-server.md#using-the-cookie-with-wreq-js) を参照。
 
 ## 仕組み
 

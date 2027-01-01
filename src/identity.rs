@@ -44,7 +44,9 @@ pub fn recorded_gpu() -> Option<String> {
   let text = crate::machine::raw(WEBGL_FILE)?;
   let value: serde_json::Value = serde_json::from_str(&text).ok()?;
   let renderer = value["webgl"]["parameters"][RENDERER_PARAMETER].as_str()?;
-  short_name(renderer)
+  short_name(renderer).or_else(|| {
+    crate::machine::value("gpu").and_then(|gpu| gpu["adapter"]["info"]["description"].as_str()).filter(|name| !name.is_empty()).map(str::to_string)
+  })
 }
 
 pub fn recorded_pixel_ratio() -> Option<u32> {
@@ -61,8 +63,13 @@ pub fn active_gpu() -> Option<String> {
 }
 
 fn short_name(renderer: &str) -> Option<String> {
-  let rest = renderer.split("Renderer: ").nth(1)?;
-  Some(rest.split(',').next()?.trim().to_string())
+  if let Some(rest) = renderer.split("Renderer: ").nth(1) {
+    return Some(rest.split(',').next()?.trim().to_string());
+  }
+  let inside = renderer.strip_prefix("ANGLE (")?.strip_suffix(')')?;
+  let device = inside.split(", ").nth(1)?.trim();
+  let name = device.split(" Direct3D").next().unwrap_or(device).trim();
+  (!name.is_empty()).then(|| name.to_string())
 }
 
 fn renderer_string(gpu: &str) -> String {
@@ -183,7 +190,20 @@ impl Identity {
 
 #[cfg(test)]
 mod tests {
-  use super::{recorded_gpu, recorded_pixel_ratio, synthesise};
+  use super::{recorded_gpu, recorded_pixel_ratio, short_name, synthesise};
+
+  #[test]
+  fn short_names_cover_angle_vendors() {
+    assert_eq!(short_name("ANGLE (Apple, ANGLE Metal Renderer: Apple M3, Unspecified Version)").as_deref(), Some("Apple M3"));
+    assert_eq!(
+      short_name("ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 Direct3D11 vs_5_0 ps_5_0, D3D11)").as_deref(),
+      Some("NVIDIA GeForce RTX 3060")
+    );
+    assert_eq!(
+      short_name("ANGLE (Intel, Mesa Intel(R) UHD Graphics 620 (KBL GT2), OpenGL 4.6 (Core Profile) Mesa 24.2.0)").as_deref(),
+      Some("Mesa Intel(R) UHD Graphics 620 (KBL GT2)")
+    );
+  }
 
   #[test]
   fn safe_identities_keep_the_recorded_gpu_and_ratio() {

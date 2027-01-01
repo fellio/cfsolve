@@ -1,4 +1,5 @@
 mod bindings;
+mod chrome159;
 mod dictionaries;
 mod dom;
 mod drift;
@@ -30,6 +31,7 @@ pub use error::Error;
 pub use geo::time_zone;
 pub use http::{HttpRequest, HttpResponse, Reply, Transport};
 pub use identity::Identity;
+pub use machine::{profile_is_windows, turnstile_profile};
 pub use options::{Options, Traffic, DEFAULT_ROUNDS, DEFAULT_TUNNEL, DEFAULT_WAIT};
 pub use outcome::{Clearance, Exit, Fingerprint, MachineState, Outcome, Verdict};
 pub use vendor::Vendor;

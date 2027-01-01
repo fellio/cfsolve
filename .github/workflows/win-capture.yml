@@ -1,0 +1,55 @@
+name: win-capture
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [probe/win-capture]
+
+permissions:
+  contents: read
+
+jobs:
+  capture:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - name: Capture Turnstile flow from real Windows Chrome
+        shell: pwsh
+        env:
+          CF_HOOK_CANVAS: "1"
+          CF_HOOK_LAYOUT: "1"
+        run: bun tools/cdp-capture.mjs https://dashboard.nonecap.com/signup out 7.0
+      - name: Fingerprint probe from real Windows Chrome
+        if: always()
+        shell: pwsh
+        run: bun tools/fingerprint-probe.mjs out/fingerprint.json
+      - name: Full profile probe from real Windows Chrome (headless)
+        if: always()
+        shell: pwsh
+        run: bun tools/profile-probe.mjs out/profile-probe.json
+      - name: Full profile probe from real Windows Chrome (headed)
+        if: always()
+        continue-on-error: true
+        shell: pwsh
+        run: bun tools/profile-probe.mjs out/profile-probe-headed.json --headed
+      - name: Turnstile flow from headed Windows Chrome
+        if: always()
+        continue-on-error: true
+        shell: pwsh
+        env:
+          HEADED: "1"
+          CF_HOOK_CANVAS: "1"
+          CF_HOOK_LAYOUT: "1"
+        run: bun tools/cdp-capture.mjs https://dashboard.nonecap.com/signup out-headed 7.0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: win-capture
+          path: |
+            out/
+            out-headed/
+          if-no-files-found: warn

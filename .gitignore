@@ -1,4 +1,6 @@
 target/
+/node_modules
+/profiles/generated
 .DS_Store
 .env
 .env.*

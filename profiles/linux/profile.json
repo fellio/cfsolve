@@ -1,0 +1,26 @@
+{
+  "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+  "platform": "Linux x86_64",
+  "languages": [
+    "en-US",
+    "en"
+  ],
+  "hardwareConcurrency": 16,
+  "deviceMemory": 32,
+  "screen": {
+    "width": 1920,
+    "height": 1080,
+    "availWidth": 1920,
+    "availHeight": 1048,
+    "colorDepth": 24,
+    "availLeft": 0,
+    "availTop": 0
+  },
+  "window": {
+    "innerWidth": 1919,
+    "innerHeight": 961,
+    "outerWidth": 1920,
+    "outerHeight": 1048,
+    "devicePixelRatio": 1
+  }
+}

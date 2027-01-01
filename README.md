@@ -47,6 +47,86 @@ cargo build --release --bin cf-solve
 
 Release builds use fat LTO; the first build takes a few minutes, incremental builds 1–2 minutes.
 
+## Random UA profiles
+
+The built-in `profiles/mac` is a recorded Chrome 159 profile. Generate a random desktop Chrome
+159 user agent with matching `profile.json`, `user-agent-data.json`, and `navigator.json`:
+
+```sh
+bun install
+bun scripts/gen-profile.ts --platform win --out profiles/win
+bun scripts/gen-profile.ts --platform linux --out profiles/linux
+bun scripts/gen-profile.ts                 # random platform -> profiles/generated/<platform>
+```
+
+`user-agents` is used only at generation time. Each run copies the full `profiles/mac` bundle and
+overrides the platform-visible fields: UA/UA-CH, `navigator.platform`, hardware, screen/window,
+GPU/WebGL identity, speech voices, and window position. Deep recordings that cannot be synthesized
+(fonts, canvas, audio, WebRTC, shape data) remain from the recorded Mac profile. The checked-in
+`profiles/win` and `profiles/linux` bundles were produced this way. Use a generated directory with
+`cf-solve --machine profiles/win`.
+
+`profiles/mac`, `profiles/linux`, and the real-device Android profiles `profiles/android-vivo-x200s`
+(Chrome 157) and `profiles/android-oneplus-pjd110` (Chrome 158) pass Turnstile and IUAM pages.
+The Android profiles are opt-in with `--machine profiles/android-vivo-x200s` or `CF_MACHINE`, and
+are included in `cf-server` random selection when their directories are present. **Turnstile solves do not use
+Windows profiles**: if `--machine`, `CF_MACHINE`, or random selection points at a Windows profile
+(directory `win`/`win-*`, or `profile.json` with Win32/platform Windows), the solver falls back to
+`mac`, then `linux`, then the embedded macOS profile. IUAM and other non-Turnstile solves may still
+use a Windows profile explicitly.
+
+`profiles/win` is an older hybrid workaround: it keeps `navigator.platform: Win32`, Windows
+UA-CH, NVIDIA WebGPU identity and Microsoft voices, but uses the recorded macOS UA and Apple Metal
+WebGL strings, and its canvas/font deep recordings remain macOS. `profiles/win-real` is a retained
+research capture with a genuine Windows Chrome 159 UA/fonts/audio/WebGL identity; a real Windows
+Chrome capture passes Turnstile, but the request-based solver still fails with `600010` on that
+profile. The remaining mismatch is documented in [WIN_REAL_HANDOFF.md](WIN_REAL_HANDOFF.md):
+payload strings, hashes, fonts/audio and API shapes are aligned, while the opaque telemetry blobs
+and randomized DOM layout probes still differ from real Chrome. Turnstile therefore rejects both
+Windows profiles and falls back to the recorded macOS/Linux paths. The generator still applies the
+legacy hybrid when `--platform win` is used.
+
+## Docker
+
+Each profile has its own image. `PROFILE` selects the full profile copied into the image and sets
+`CF_MACHINE`:
+
+```sh
+docker build --build-arg PROFILE=mac -t cfsolve:mac .
+docker build --build-arg PROFILE=win -t cfsolve:win .
+docker build --build-arg PROFILE=linux -t cfsolve:linux .
+
+docker run --rm -p 8080:8080 cfsolve:win
+curl -s http://127.0.0.1:8080/health
+curl -s -X POST http://127.0.0.1:8080/solve \
+  -H 'content-type: application/json' \
+  --data '{"url":"https://gitlab.com/users/sign_in","wait":40,"clearance_only":true}'
+```
+
+`CF_MACHINE` can also be set directly for a non-Docker server:
+
+```sh
+CF_MACHINE=profiles/linux CF_LISTEN=127.0.0.1:8080 ./target/release/cf-server
+```
+
+When `CF_MACHINE` is unset, every `/solve` randomly picks one of the available `profiles/mac`,
+`profiles/win`, or `profiles/linux` directories (looked up through `CF_PROFILES_DIR`, the current
+directory, or ancestors of the executable). If no profile directory exists, the embedded macOS
+profile is used.
+
+Images use a distroless nonroot runtime with only `cf-server`, a BuildKit Cargo cache, thin LTO, and
+one compiled base per architecture; profile jobs only add the selected profile directory.
+`.github/workflows/docker.yml` builds `linux/amd64` and `linux/arm64` natively and uploads gzipped
+image tarballs (`cfsolve-docker-<profile>-<arch>.tar.gz`, not wrapped in a `.zip`) as workflow
+artifacts. Download one from the run page, then load it. `gh run download` cannot fetch these unzipped
+artifacts ([cli/cli#13012](https://github.com/cli/cli/issues/13012)); with the GitHub CLI use
+`gh api repos/<owner>/<repo>/actions/artifacts/<artifact-id>/zip > <file>.tar.gz` instead.
+
+```sh
+docker load -i cfsolve-docker-win-amd64.tar.gz
+docker run --rm -p 8080:8080 cfsolve:win
+```
+
 ## Quick start
 
 ```sh
@@ -124,18 +204,21 @@ CF_LISTEN=127.0.0.1:8080 CF_CONCURRENCY=4 ./target/release/cf-server
 ```
 
 Every solve gets its own thread, V8 isolate, cookie jar and identity. `CF_CONCURRENCY` caps
-simultaneous solves (default: available CPU parallelism).
+simultaneous solves (default: available CPU parallelism); extra requests wait in a bounded queue
+(default 100, `CF_QUEUE`) and only get HTTP 429 when that queue is full.
 
 Endpoints:
 
 - `GET /health` -> `{ "ok": true, "solver": "cfsolve-v8" }`
 - `POST /solve` with `{ "url": "https://...", "wait": 40, "clearance_only": true }`
   (add `"turnstile": true` for a widget page, or `"sitekey": "0x..."` with optional `action` / `cdata`)
-- `POST /solve-many` with `{ "jobs": [{ "url": "..." }], "concurrency": 2 }` (up to 64 jobs)
 
 Responses include `cookies`, `cookie_header`, `headers`, `user_agent`, `elapsed_ms` and the
-solve `exit` (or `turnstile` for widgets). Reuse those headers and the same egress IP when sending
-later requests.
+solve `exit` (or `turnstile` for widgets). Each cookie entry carries `path`, `secure`, `httpOnly`,
+and optional `domain` / `sameSite`, so wreq-js clients can restore it with
+`session.setCookies(cookies, origin)` in a fresh session per solve. Reuse the non-Cookie headers and
+the same egress IP when sending later requests; see
+[docs/parallel-server.md](docs/parallel-server.md#using-the-cookie-with-wreq-js).
 
 ## How it works
 

@@ -1,0 +1,26 @@
+{
+ "description": "Font families that Chrome resolves through local() on the collected machine.",
+ "local": [
+  "Arial",
+  "Bahnschrift",
+  "Cambria Math",
+  "Courier New",
+  "Gadugi",
+  "Georgia",
+  "Impact",
+  "Ink Free",
+  "Javanese Text",
+  "Leelawadee UI",
+  "Lucida Console",
+  "Myanmar Text",
+  "Nirmala UI",
+  "Segoe Fluent Icons",
+  "Segoe UI",
+  "Segoe UI Emoji",
+  "Tahoma",
+  "Times New Roman",
+  "Trebuchet MS",
+  "Verdana"
+ ],
+ "monospaceAdvance": 0.5498
+}

@@ -607,7 +607,7 @@ impl Dom {
     if reference == other {
       return 0;
     }
-    if self.shadow_including_root(reference) != self.shadow_including_root(other) && self.root(reference) != self.root(other) {
+    if self.root(reference) != self.root(other) {
       return 1 | 32 | if reference < other { 4 } else { 2 };
     }
     if self.is_ancestor(other, reference) {

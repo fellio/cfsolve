@@ -300,7 +300,8 @@ fn capability_result<'s>(scope: &mut v8::PinScope<'s, '_>, power_efficient: bool
   let power_efficient = boolean(scope, power_efficient);
   let smooth = boolean(scope, smooth);
   let supported = boolean(scope, supported);
-  object_with(scope, &[("powerEfficient", power_efficient), ("smooth", smooth), ("supported", supported)]).into()
+  let key_system_access: v8::Local<'s, v8::Value> = v8::null(scope).into();
+  object_with(scope, &[("powerEfficient", power_efficient), ("smooth", smooth), ("supported", supported), ("keySystemAccess", key_system_access)]).into()
 }
 
 h!(decoding_info(scope, args, rv) {
@@ -851,7 +852,12 @@ h!(connection_value(scope, args, rv) {
     "downlink" => rv.set_double(connection.downlink),
     "effectiveType" => rv.set(v8_str(scope, connection.effective_type).into()),
     "rtt" => rv.set_double(connection.rtt),
-    _ => rv.set_bool(connection.save_data),
+    "saveData" => rv.set_bool(connection.save_data),
+    "type" => {
+      let kind = crate::machine::value("connection").and_then(|value| value.get("type")).and_then(|value| value.as_str()).unwrap_or("wifi");
+      rv.set(v8_str(scope, kind).into());
+    }
+    _ => rv.set_double(f64::INFINITY),
   }
   Ok(())
 });
@@ -1873,6 +1879,8 @@ pub fn entries() -> Vec<Entry> {
     ("NetworkInformation", "effectiveType", Get, connection_value),
     ("NetworkInformation", "rtt", Get, connection_value),
     ("NetworkInformation", "saveData", Get, connection_value),
+    ("NetworkInformation", "type", Get, connection_value),
+    ("NetworkInformation", "downlinkMax", Get, connection_value),
     ("Notification", "constructor", Construct, notification_constructor),
     ("Notification", "permission", StaticGet, notification_permission),
     ("Notification", "maxActions", StaticGet, notification_max_actions),

@@ -218,6 +218,23 @@ h!(reflect_get(scope, args, rv) {
   let spec = spec_of(args).ok_or(Throw::Type("Illegal invocation".into()))?;
   match spec {
     Reflect::Str(attr) => {
+      if attr == "popover" {
+        let value = dom(|dom| dom.attr(node, attr).map(str::to_string));
+        return match value.as_deref() {
+          None => {
+            rv.set_null();
+            Ok(())
+          }
+          Some("") | Some("auto") => {
+            set_str(scope, rv, "auto");
+            Ok(())
+          }
+          Some(_) => {
+            set_str(scope, rv, "manual");
+            Ok(())
+          }
+        };
+      }
       let value = dom(|dom| dom.attr(node, attr).unwrap_or("").to_string());
       set_str(scope, rv, &value)
     }
@@ -388,9 +405,43 @@ h!(set_tab_index(scope, args, rv) {
   Ok(())
 });
 
+fn collect_visible_text(dom: &crate::dom::Dom, node: NodeId, out: &mut String) {
+  match &dom.node(node).data {
+    NodeData::Text(text) => {
+      out.push_str(text);
+      return;
+    }
+    NodeData::Element(element) => {
+      if element.ns == Ns::Html && (matches!(element.local.as_str(), "script" | "style" | "noscript" | "template" | "head" | "title") || dom.attr(node, "hidden").is_some()) {
+        return;
+      }
+    }
+    NodeData::Comment(_) | NodeData::Doctype { .. } | NodeData::ProcessingInstruction { .. } | NodeData::Document(_) | NodeData::Fragment | NodeData::ShadowRoot { .. } | NodeData::Attr { .. } => {}
+  }
+  for child in dom.children(node) {
+    collect_visible_text(dom, child, out);
+  }
+}
+
 h!(inner_text(scope, args, rv) {
   let node = host::this_node(scope, args)?;
-  let text = dom(|dom| dom.text_content(node)).unwrap_or_default();
+  let text = dom(|dom| {
+    let is_html = dom.node(node).is_html("html");
+    let is_body = dom.node(node).is_html("body");
+    if is_html {
+      return dom.body(dom.node(node).doc).map(|body| {
+        let mut out = String::new();
+        collect_visible_text(dom, body, &mut out);
+        out.trim().to_string()
+      }).unwrap_or_default();
+    }
+    if is_body {
+      let mut out = String::new();
+      collect_visible_text(dom, node, &mut out);
+      return out.trim().to_string();
+    }
+    dom.text_content(node).unwrap_or_default()
+  });
   set_str(scope, rv, &text)
 });
 
@@ -474,11 +525,15 @@ layout_getter!(zero, |r| 0.0);
 
 h!(offset_parent(scope, args, rv) {
   let node = host::this_node(scope, args)?;
-  let body = dom(|dom| {
+  let candidate = dom(|dom| {
     let doc = dom.node(node).doc;
-    if dom.in_flat_tree(node) && !dom.node(node).is_html("body") { dom.body(doc) } else { None }
+    if dom.in_flat_tree(node) && dom.document_element(doc) != Some(node) && !dom.node(node).is_html("body") { dom.body(doc) } else { None }
   });
-  set_node(scope, rv, body)
+  let parent = match candidate {
+    Some(_) if crate::impls::css_values::property_value(&crate::impls::css_values::computed(node, None), "display") != "none" => candidate,
+    _ => None,
+  };
+  set_node(scope, rv, parent)
 });
 
 h!(get_bounding_client_rect(scope, args, rv) {
@@ -904,6 +959,20 @@ fn display_date(kind: &str, text: &str) -> String {
     if let Some((rest, day)) = text.rsplit_once('-') {
       if let Some((year, month)) = rest.rsplit_once('-') {
         return format!("{month}/{day}/{year}");
+      }
+    }
+  }
+  if kind == "time" {
+    let locale = crate::machine::profile().and_then(|profile| profile.get("languages")).and_then(|languages| languages.as_array()).and_then(|languages| languages.first()).and_then(|language| language.as_str()).unwrap_or("en-US");
+    if locale.eq_ignore_ascii_case("en-US") || locale.eq_ignore_ascii_case("en-CA") {
+      let mut parts = text.split(':');
+      if let (Some(hour), Some(minute)) = (parts.next(), parts.next()) {
+        if let Ok(hour) = hour.parse::<u32>() {
+          let suffix = if hour >= 12 { "PM" } else { "AM" };
+          let twelve = match hour % 12 { 0 => 12, value => value };
+          let seconds = parts.next().map(|value| format!(":{value}")).unwrap_or_default();
+          return format!("{twelve}:{minute}{seconds} {suffix}");
+        }
       }
     }
   }

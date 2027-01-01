@@ -1,0 +1,12 @@
+{
+  "name": "cfsolve-v8-tools",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "gen-profile": "bun scripts/gen-profile.ts"
+  },
+  "dependencies": {
+    "user-agents": "2.1.289"
+  },
+  "packageManager": "bun@1.5.0"
+}
