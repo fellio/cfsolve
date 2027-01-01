@@ -17,16 +17,26 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Capture headed Turnstile telemetry from real Windows Chrome
+      - name: Capture clean headed Turnstile flow from real Windows Chrome
         shell: pwsh
         env:
           HEADED: "1"
-          CF_HOOK_CANVAS: "1"
-          CF_HOOK_EXTRA: "tools/wtrace-hook.js"
-        run: node tools/cdp-capture.mjs https://dashboard.nonecap.com/signup out 7.0
+        run: node tools/cdp-capture.mjs https://dashboard.nonecap.com/signup out-clean 7.0
+      - name: Capture TLS and HTTP2 fingerprint from real Windows Chrome
+        if: always()
+        shell: pwsh
+        run: |
+          $chrome = "C:\Program Files\Google\Chrome\Application\chrome.exe"
+          if (!(Test-Path $chrome)) { $chrome = "C:\Program Files (x86)\Google\Chrome\Application\chrome.exe" }
+          (Get-Item $chrome).VersionInfo.ProductVersion | Out-File -Encoding utf8 chrome-version.txt
+          $profile = Join-Path $env:TEMP "peet-profile-$([guid]::NewGuid())"
+          & $chrome --headless=new --disable-gpu --user-data-dir=$profile --dump-dom https://tls.peet.ws/api/all 2>$null | Out-File -Encoding utf8 tls-peet.html
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: win-capture-telemetry
-          path: out/
+          name: win-clean-capture
+          path: |
+            out-clean/
+            tls-peet.html
+            chrome-version.txt
           if-no-files-found: warn
