@@ -22,6 +22,13 @@ jobs:
         env:
           HEADED: "1"
         run: node tools/cdp-capture.mjs https://dashboard.nonecap.com/signup out-clean 7.0
+      - name: Capture layout probe from real Windows Chrome on actual page
+        if: always()
+        shell: pwsh
+        env:
+          HEADED: "1"
+          CF_HOOK_LAYOUT: "1"
+        run: node tools/cdp-capture.mjs https://dashboard.nonecap.com/signup out-layout 7.0
       - name: Capture TLS and HTTP2 fingerprint from real Windows Chrome
         if: always()
         shell: pwsh
@@ -37,6 +44,7 @@ jobs:
           name: win-clean-capture
           path: |
             out-clean/
+            out-layout/
             tls-peet.html
             chrome-version.txt
           if-no-files-found: warn
