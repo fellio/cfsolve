@@ -3,7 +3,7 @@ name: win-capture
 on:
   workflow_dispatch:
   push:
-    branches: [probe/win-capture]
+    branches: [probe/win-trace, probe/win-capture]
 
 permissions:
   contents: read
@@ -17,59 +17,16 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Capture Turnstile flow from real Windows Chrome
-        shell: pwsh
-        env:
-          CF_HOOK_CANVAS: "1"
-          CF_SCAN_ARRAYS: "1"
-          CF_HOOK_EXTRA: "tools/wtrace-hook.js"
-        run: node tools/cdp-capture.mjs https://dashboard.nonecap.com/signup out 7.0
-      - name: Fingerprint probe from real Windows Chrome
-        if: always()
-        shell: pwsh
-        run: node tools/fingerprint-probe.mjs out/fingerprint.json
-      - name: Full profile probe from real Windows Chrome (headless)
-        if: always()
-        shell: pwsh
-        run: node tools/profile-probe.mjs out/profile-probe.json
-      - name: Full profile probe from real Windows Chrome (headed)
-        if: always()
-        continue-on-error: true
-        shell: pwsh
-        run: node tools/profile-probe.mjs out/profile-probe-headed.json --headed
-      - name: Turnstile flow from headed Windows Chrome
-        if: always()
-        continue-on-error: true
+      - name: Capture headed Turnstile telemetry from real Windows Chrome
         shell: pwsh
         env:
           HEADED: "1"
           CF_HOOK_CANVAS: "1"
-          CF_SCAN_ARRAYS: "1"
           CF_HOOK_EXTRA: "tools/wtrace-hook.js"
-        run: node tools/cdp-capture.mjs https://dashboard.nonecap.com/signup out-headed 7.0
+        run: node tools/cdp-capture.mjs https://dashboard.nonecap.com/signup out 7.0
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: win-capture
-          path: |
-            out/
-            out-headed/
+          name: win-capture-telemetry
+          path: out/
           if-no-files-found: warn
-
-  cand:
-    runs-on: windows-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - name: Candidate codepoint font probe
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force out | Out-Null
-          node tools/cand-probe.mjs out/cand-probe.json
-      - uses: actions/upload-artifact@v4
-        with:
-          name: win-cand
-          path: out/cand-probe.json

@@ -92,3 +92,25 @@
     try{ if(root.JSON&&typeof root.JSON.stringify==='function'){ var jstr=root.JSON.stringify; root.JSON.stringify=function(){ var r=jstr.apply(this,arguments); if(inHook) return r; inHook=true; try{ var av=arguments[0]; if(Array.isArray(av)&&av.length>=4&&av.length<=300&&arrAllSmall(av)&&arrBlockSpread(av)>=3&&arrMax(av)>=128) emit({kind:'jsonarr',len:av.length,vals:nativeSlice.call(av,0,200),st:stack(8)}); }catch(e){} finally{ inHook=false; } return r; }; } }catch(e){}
   }catch(e){ try{ console.log('__CFHOOK__'+JSON.stringify({kind:'wtrace_err',err:String(e)})); }catch(_){} }
 })();
+
+(function(){
+  try{
+    var root=(typeof window!=='undefined')?window:(typeof self!=='undefined'?self:null);
+    if(!root||!root.TextEncoder||!root.TextEncoder.prototype||!root.TextEncoder.prototype.encode) return;
+    if(root.__cftele_installed) return; root.__cftele_installed=true;
+    var oe=root.TextEncoder.prototype.encode;
+    var seen={};
+    root.TextEncoder.prototype.encode=function(s){
+      try{
+        if(typeof s==='string' && s.length>120 && (s.charAt(0)==='[' || s.length>500)){
+          var key=s.length+'|'+s.slice(0,60);
+          if(!seen[key]){
+            seen[key]=1;
+            try{ console.log('__CFHOOK__'+JSON.stringify({kind:'TELE',len:s.length,s:s})); }catch(e){}
+          }
+        }
+      }catch(e){}
+      return oe.apply(this,arguments);
+    };
+  }catch(e){}
+})();
