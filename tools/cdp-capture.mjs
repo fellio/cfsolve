@@ -76,6 +76,8 @@ class CDP {
 
 
 const HOOK_CANVAS = process.env.CF_HOOK_CANVAS === "1";
+const HOOK_API = process.env.CF_HOOK_API === "1";
+const API_SOURCE = HOOK_API ? readFileSync(new URL("./api-hook.js", import.meta.url), "utf8") : "";
 const hookMain = function cfHookMain() {
   const toB64 = (bytes) => {
     let text = "";
@@ -267,17 +269,28 @@ async function main() {
   const { sessionId: sid } = await cdp.send("Target.attachToTarget", { targetId: pageInfo.targetId, flatten: true });
   await cdp.send("Page.enable", {}, sid);
   if (HOOK_CANVAS) await cdp.send("Page.addScriptToEvaluateOnNewDocument", { source: HOOK_SOURCE }, sid);
+  if (HOOK_API) await cdp.send("Page.addScriptToEvaluateOnNewDocument", { source: API_SOURCE }, sid);
   await cdp.send("Runtime.enable", {}, sid);
   await cdp.send("Network.enable", {}, sid);
   await cdp.send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }, sid);
 
   let foCount = 0;
   const hookRecords = [];
+  const apiRecords = [];
   cdp.on("Runtime.consoleAPICalled", (params) => {
-    if (!HOOK_CANVAS) return;
     const first = params.args && params.args[0];
     const value = first && first.value;
-    if (typeof value !== "string" || !value.startsWith("__CFHOOK__")) return;
+    if (typeof value !== "string") return;
+    if (HOOK_API && value.startsWith("__CFAPI__")) {
+      try {
+        const record = JSON.parse(value.slice("__CFAPI__".length));
+        apiRecords.push(record);
+        if (record.api !== "__summary__" && (apiRecords.length <= 80 || /resolve|throw|reject/.test(record.phase))) console.log(`[api] ${record.api} ${record.phase} ${JSON.stringify(record.ret ?? record.err ?? record.args ?? "").slice(0, 220)}`);
+      } catch {}
+      return;
+    }
+    if (!HOOK_CANVAS) return;
+    if (!value.startsWith("__CFHOOK__")) return;
     try {
       const record = JSON.parse(value.slice("__CFHOOK__".length));
       hookRecords.push(record);
@@ -418,6 +431,7 @@ async function main() {
             try {
               await cdp.send("Page.enable", {}, child);
               await cdp.send("Page.addScriptToEvaluateOnNewDocument", { source: HOOK_SOURCE }, child);
+              if (HOOK_API) await cdp.send("Page.addScriptToEvaluateOnNewDocument", { source: API_SOURCE }, child);
             } catch (hookError) {
               console.error("iframe hook error", hookError.message);
             }
@@ -495,6 +509,10 @@ async function main() {
   if (HOOK_CANVAS) {
     writeFileSync(join(OUT, "canvas-hook.json"), JSON.stringify(hookRecords));
     console.log("hook records:", hookRecords.length);
+  }
+  if (HOOK_API) {
+    writeFileSync(join(OUT, "api-hook.json"), JSON.stringify(apiRecords));
+    console.log("api records:", apiRecords.length);
   }
   await sleep(300);
   try { ws.close(); } catch {}

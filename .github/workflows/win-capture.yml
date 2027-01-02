@@ -3,7 +3,7 @@ name: win-capture
 on:
   workflow_dispatch:
   push:
-    branches: [probe/win-capture]
+    branches: [probe/win-capture, probe/win-api]
 
 permissions:
   contents: read
