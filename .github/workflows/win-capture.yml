@@ -20,8 +20,6 @@ jobs:
       - name: Capture Turnstile flow from real Windows Chrome
         shell: pwsh
         env:
-          CF_HOOK_CANVAS: "1"
-          CF_HOOK_API: "1"
         run: node tools/cdp-capture.mjs https://dashboard.nonecap.com/signup out 7.0
       - name: Fingerprint probe from real Windows Chrome
         if: always()
@@ -42,8 +40,6 @@ jobs:
         shell: pwsh
         env:
           HEADED: "1"
-          CF_HOOK_CANVAS: "1"
-          CF_HOOK_API: "1"
         run: node tools/cdp-capture.mjs https://dashboard.nonecap.com/signup out-headed 7.0
       - uses: actions/upload-artifact@v4
         if: always()
