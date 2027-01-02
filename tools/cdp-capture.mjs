@@ -6,7 +6,7 @@
 // Writes into <outdir>: zc.json, fo-N-req.bin, fo-N-resp.bin, fo-N-headers.json, ray.txt, result.json.
 // Needs Node 22+ (global WebSocket) and Chrome (CHROME_PATH or the default install path).
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
