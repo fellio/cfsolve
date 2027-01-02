@@ -19,7 +19,6 @@ jobs:
           node-version: 22
       - name: Capture Turnstile flow from real Windows Chrome
         shell: pwsh
-        env:
         run: node tools/cdp-capture.mjs https://dashboard.nonecap.com/signup out 7.0
       - name: Fingerprint probe from real Windows Chrome
         if: always()
